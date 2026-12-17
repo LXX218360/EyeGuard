@@ -712,15 +712,19 @@
           </div>
           <div class="calibration-grid">
             <div class="calibration-item">
-              <div class="calibration-item-label">面部距离校准（两点）</div>
+              <div class="calibration-item-label">面部距离校准</div>
               <div class="calibration-item-value" id="cal-dist">未校准</div>
-              <div class="calibration-item-status pending" id="cal-dist-status">待校准（近点 30cm + 远点 60cm）</div>
-              <div class="cal-points-row">
-                <label class="cal-point-field">近点 <input type="number" id="cal-dist-near" min="15" max="60" step="1" inputmode="numeric" value="30"> cm</label>
-                <label class="cal-point-field">远点 <input type="number" id="cal-dist-far" min="30" max="120" step="1" inputmode="numeric" value="60"> cm</label>
-              </div>
+              <div class="calibration-item-status pending" id="cal-dist-status">待校准（先做 30cm 快速校准）</div>
+              <details class="cal-advanced">
+                <summary>自定义校准距离（一般不用改）</summary>
+                <div class="cal-points-row">
+                  <label class="cal-point-field">近点 <input type="number" id="cal-dist-near" min="15" max="60" step="1" inputmode="numeric" value="30"> cm</label>
+                  <label class="cal-point-field">远点 <input type="number" id="cal-dist-far" min="30" max="120" step="1" inputmode="numeric" value="60"> cm</label>
+                </div>
+              </details>
               <div class="cal-progress-bar"><div class="cal-progress-fill" id="cal-dist-progress"></div></div>
-              <button class="calibrate-btn" id="btn-cal-dist" onclick="calibrateDistance()">校准距离（两点）</button>
+              <button class="calibrate-btn" id="btn-cal-dist" onclick="calibrateDistance()">快速校准距离（单点）</button>
+              <button class="calibrate-btn cal-far-btn" id="btn-cal-dist-far" onclick="addDistanceFarPoint()" disabled>补加远点，测距更准（可选）</button>
             </div>
             <div class="calibration-item">
               <div class="calibration-item-label">眼睛EAR基线</div>
@@ -744,7 +748,7 @@
           <details class="measure-note">
             <summary>测量原理与误差说明</summary>
             <div class="measure-note-body">
-              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差。校准填上你自己能坐准的近点和远点（比如 30cm 和 60cm），先在近点停 3 秒、再到远点停 3 秒，程序拿这两个点加上设备起始参考点一起拟合，比只用一个点更准；只做一个点也能用。</p>
+              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差。点「快速校准」坐到约 30cm 处停 3 秒即完成；想更准，再点「补加远点」退到约 60cm 停 3 秒，程序拿两个点加设备起始参考点一起拟合。近点、远点的距离都可以在「自定义校准距离」里改。</p>
               <p>眨眼：按眼部关键点的开合比例计算，戴眼镜、逆光或侧脸时会偏差，可以用 EAR 校准补偿。</p>
               <p>坐姿：按头部倾角估算，反映低头和偏头，测不到驼背。</p>
               <p>这些数值用于习惯提醒，不能代替视力检查，也不构成诊断依据。</p>
@@ -995,12 +999,21 @@
             </div>
             <div class="form-group">
               <div class="settings-row" style="align-items:center; gap:8px;">
-                <label class="form-label" style="margin-bottom:0;">提醒间隔</label>
-                <input type="number" id="setting-interval-min" min="0" max="60" value="0" style="width:55px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.thresholds.intervalMin=+this.value">
+                <label class="form-label" style="margin-bottom:0;">连续用眼提醒间隔</label>
+                <input type="number" id="setting-interval-min" min="0" max="120" value="20" style="width:55px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.thresholds.intervalMin=Math.min(120,Math.max(0,+this.value||0))">
                 <span>分</span>
-                <input type="number" id="setting-interval-sec" min="0" max="59" value="30" style="width:55px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.thresholds.intervalSec=+this.value">
+                <input type="number" id="setting-interval-sec" min="0" max="59" value="0" style="width:55px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.thresholds.intervalSec=Math.min(59,Math.max(0,+this.value||0))">
                 <span>秒</span>
               </div>
+              <div style="font-size:12px;color:var(--muted,#8a8578);margin-top:4px;">连续用眼满这个时长会弹出全屏休息引导（看向远处 20 秒）</div>
+            </div>
+            <div class="form-group">
+              <div class="settings-row" style="align-items:center; gap:8px;">
+                <label class="form-label" style="margin-bottom:0;">持续异常重复提醒间隔</label>
+                <input type="number" id="setting-remind-gap-sec" min="10" max="600" step="5" value="30" style="width:70px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.remindGapSec=Math.min(600,Math.max(10,+this.value||30))">
+                <span>秒</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted,#8a8578);margin-top:4px;">坐姿、距离、眨眼持续越界时，每隔这么久再提醒一次（10~600 秒）</div>
             </div>
             <div class="form-group">
               <label class="form-label">眨眼预警频率（次/min，低于此值触发预警）</label>
@@ -1118,7 +1131,7 @@
             <div class="toggle-row">
               <div class="toggle-info">
                 <div class="toggle-label">20-20-20 休息提醒</div>
-                <div class="toggle-desc">连续用眼 20 分钟时，全屏引导看向远处 20 秒</div>
+                <div class="toggle-desc">连续用眼达到上面设定的时长时，全屏引导看向远处 20 秒；跳过之后会按「重复提醒间隔」持续轻提醒</div>
               </div>
               <div class="toggle-switch active" id="toggle-rest-reminder"></div>
             </div>

@@ -585,17 +585,46 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
         const timeStr = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0') + ':' + String(now.getSeconds()).padStart(2,'0');
         logList.innerHTML = '<div class="log-item"><div class="log-time">' + timeStr + '</div><div class="log-icon monitor">&#x1F441;</div><div class="log-content"><div class="log-title">监测已启动</div><div class="log-desc">MediaPipe AI面部检测运行中</div></div><div class="log-tag good">运行中</div></div>';
       }
-      // 每 20 分钟提醒一次，开关关闭时不提示
+      // 连续用眼提醒：间隔在设置里可改（默认 20 分钟）；跳过休息遮罩后，
+      // 只要还在持续用眼，就按「持续异常重复提醒间隔」不断轻提醒
       window._lastRestAt = Date.now();
+      window._lastRestShownAt = 0;
+      window._lastRestNudgeAt = 0;
       clearInterval(window._restTimer);
       window._restTimer = setInterval(function() {
         if (!appState.monitorActive || !appState.restReminder) return;
-        var span = Date.now() - (window._lastRestAt || Date.now());
-        if (span >= 20 * 60 * 1000) {
-          window._lastRestAt = Date.now();
+        var intervalMs = ((appState.thresholds && appState.thresholds.interval) || 1200) * 1000;
+        if (!(intervalMs > 0)) return;
+        var gapMs = (appState.remindGapSec || 30) * 1000;
+        var now = Date.now();
+        var span = now - (window._lastRestAt || now);
+        if (span < intervalMs) return;
+        var ov = document.getElementById('rest-overlay');
+        var visible = ov && ov.classList.contains('show');
+        if (!visible && now - (window._lastRestShownAt || 0) >= intervalMs) {
+          // 满一个完整周期时弹全屏休息引导
+          window._lastRestShownAt = now;
           showRestOverlay();
+        } else if (!visible && now - (window._lastRestNudgeAt || 0) >= gapMs) {
+          // 跳过/结束休息后仍持续用眼：按重复提醒间隔轻提醒（提示音+toast+桌面通知）
+          window._lastRestNudgeAt = now;
+          try { if (typeof playAlertSound === 'function') playAlertSound(); } catch(e) {}
+          showAlert('已连续用眼 ' + Math.round(span / 60000) + ' 分钟，请休息一下', 'warn', '\u23F0');
+          addMonitorLog('warning', '连续用眼提醒: 已连续 ' + Math.round(span / 60000) + ' 分钟，请休息一下');
+          try {
+            if ((typeof Notification !== 'undefined') && Notification.permission === 'granted' && appState.permissions.autoRequestNotification !== false) {
+              var _n = new Notification('用眼健康实时监测系统 - 休息提醒', {
+                body: '已连续用眼 ' + Math.round(span / 60000) + ' 分钟，请休息一下',
+                icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">\uD83D\uDC41\uFE0F</text></svg>',
+                tag: 'eye-guard-rest-nudge',
+                requireInteraction: true,
+                silent: false
+              });
+              setTimeout(function() { _n.close(); }, 8000);
+            }
+          } catch(e) {}
         }
-      }, 30000);
+      }, 5000);
 
 
       // 监测期间试着保持屏幕常亮，手机熄屏会中断采集
@@ -825,6 +854,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             const earValueRaw = calculateEAR(landmarks, (4 / 3) * (h / w));
             const earValue = (isNaN(earValueRaw) || !isFinite(earValueRaw)) ? 0.25 : earValueRaw;
             currentEARValue = earValue;
+            window.currentRawEAR = earValue;
 
 
 
@@ -931,6 +961,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             const posture = getHeadPosture(landmarks);
             window.currentNormalizedY = landmarks[1].y;
             let clampedPosture = Math.min(120, Math.max(10, posture.score));
+            window.currentRawPostureScore = clampedPosture;
 
 
             // EAR 显示
@@ -1255,6 +1286,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
           let earApprox = 0.3;
           if (upperSkinRatio > 0.001) earApprox = Math.max(0.05, Math.min(0.45, (lowerSkinRatio / upperSkinRatio) * 0.25));
           currentEARValue = earApprox;
+          window.currentRawEAR = earApprox;
 
 
           let blinkDetected = false;
@@ -1373,6 +1405,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
         } else {
           // 面部暂时不在画面中（可能太近、太远或转头）
           window._faceLostFrames = (window._faceLostFrames || 0) + 1;
+          window.currentRawPostureScore = 0;
           // 保持上一帧的平滑数据显示，但标记为搜索中
           var lostMsg = window._faceLostFrames < 30 ? '搜索面部中...' : (window._faceLostFrames < 60 ? '面部未检测到，请调整位置' : '长时间未检测到面部');
           updateMonitorStatus('face', 'warn', 'MediaPipe: ' + lostMsg);
@@ -1637,13 +1670,12 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
     if (window._calibrating) return;
     var durationKey = metricDurationKey[metricName] || 'alertPersistDuration';
     var threshold = appState[durationKey] || appState.alertPersistDuration || 5;
-    if (level === 'bad') {
+    // 持续异常（bad）或轻度越界（warn）都做间断性提醒，good 才复位计时
+    if (level === 'bad' || level === 'warn') {
       if (!badStatusStartTime[metricName]) badStatusStartTime[metricName] = Date.now();
       const duration = (Date.now() - badStatusStartTime[metricName]) / 1000;
-      // 重复提醒间隔：用户设置（默认 30 秒）优先，且不小于持续异常阈值，避免持续过近时每 5 秒响一次
-      var th0 = appState.thresholds || {};
-      var userGapMs = ((th0.intervalMin || 0) * 60 + (th0.intervalSec || 0)) * 1000;
-      var gapMs = Math.max(threshold * 1000, userGapMs);
+      // 重复提醒间隔：用户设置（默认 30 秒），且不小于持续异常阈值，避免持续过近时每 5 秒响一次
+      var gapMs = Math.max(threshold * 1000, (appState.remindGapSec || 30) * 1000);
       if (duration >= threshold && Date.now() - lastSoundAlertTime > gapMs) {
         if (!appState.alertPaused) {
           monitorAlertCount++;

@@ -67,7 +67,7 @@
     if (!IS_MOBILE && !IS_TABLET) body.classList.add('device-desktop');
     // 横竖屏检测
     function updateOrientation() {
-      if (window.innerWidth > window.innerHeight && IS_MOBILE) {
+      if (window.innerWidth > window.innerHeight && (IS_MOBILE || IS_TABLET)) {
         body.classList.add('landscape');
         body.classList.remove('portrait');
       } else {
@@ -263,11 +263,12 @@
     devices: {},
     permissions: { camera:'prompt', bluetooth:'prompt', usb:'prompt', notification:'default', autoRequestNotification: true },
     scene: 'office',
-    thresholds: { distance:40, distanceWarn:50, intervalMin:0, intervalSec:30, interval:30, blink:10, blinkWarn:15, posture:70, postureWarn:80, ear:22, alertDuration:3 },
+    thresholds: { distance:40, distanceWarn:50, intervalMin:20, intervalSec:0, interval:1200, blink:10, blinkWarn:15, posture:70, postureWarn:80, ear:22, alertDuration:3 },
     thresholdsByDevice: null,
     alertSound: true,
     restReminder: true,
     alertPersistDuration: 5,
+    remindGapSec: 30,   // 持续异常重复提醒间隔（秒），可在提醒设置里改
     alertDurationDistance: 5,
     alertDurationPosture: 5,
     alertDurationBlink: 5,
@@ -918,51 +919,74 @@
   }
 
 
+  // 距离快速校准：只做近点单点（默认 30cm，可自定义），想更准再点「补加远点」做两点拟合
   async function calibrateDistance() {
     try {
     if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
-    // 两个校准距离由用户自己填，不合规就纠正
     var nearEl = document.getElementById('cal-dist-near');
-    var farEl = document.getElementById('cal-dist-far');
     var near = nearEl ? parseFloat(nearEl.value) : 30;
-    var far = farEl ? parseFloat(farEl.value) : 60;
     if (!(near >= 15 && near <= 60)) { near = 30; if (nearEl) nearEl.value = 30; }
+    near = Math.round(near);
+    window._calibrating = true;
+    setCalStatus('dist', 'active', '采集中...');
+    setCalProgress('dist', 0, true);
+    showAlert('距离校准：请坐到约 ' + near + 'cm 处，脸完整出现在画面里，保持不动 3 秒', 'info', '&#x1F3AF;');
+    var rNear = await captureDistancePoint(near, 3);
+    window._calibrating = false;
+    if (!(rNear > 0)) {
+      setCalStatus('dist', 'pending', '未校准');
+      showAlert('没采到样本：请让脸部完整出现在画面里再试一次', 'danger', '&#x26A0;');
+      return;
+    }
+    // 单点快速校准立即生效；两点是可选增强，不强制
+    appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: null, nearRatio: rNear, farRatio: null, fit: null };
+    await dbPut('calibration', { key: 'distance_baseline', value: near, skinRatio: rNear, rawSamples: calSamples.dist, timestamp: Date.now() });
+    await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
+    setCalStatus('dist', 'done', near + ' cm');
+    refreshCalDistButtons();
+    showAlert('快速校准完成：' + near + 'cm 记下了。想测得更准，再点「补加远点」即可', 'info', '&#x2705;');
+    } catch(err) {
+      window._calibrating = false;
+      console.warn('calibrateDistance error:', err);
+      setCalStatus('dist', 'pending', '未校准');
+    }
+  }
+
+
+  // 可选增强：在快速校准的单点基础上补一个远点，两点加起始参考点共三点拟合 D = a·r^(-b)
+  async function addDistanceFarPoint() {
+    try {
+    if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
+    var d = appState.calibrationData.distance;
+    if (!d || !(d.nearRatio > 0)) { showAlert('请先做上面的「快速校准」记下近点，再补远点', 'warn', '&#x26A0;'); return; }
+    var farEl = document.getElementById('cal-dist-far');
+    var near = d.near;
+    var far = farEl ? parseFloat(farEl.value) : 60;
     if (!(far >= 30 && far <= 120)) { far = 60; if (farEl) farEl.value = 60; }
     if (far < near + 15) {
       far = Math.min(120, Math.round(near + 25));
       if (farEl) farEl.value = far;
       showAlert('远点至少要比近点远 15cm，已自动改成 ' + far + 'cm', 'info', '&#x1F4CF;');
     }
-    near = Math.round(near); far = Math.round(far);
+    far = Math.round(far);
     window._calibrating = true;
-    setCalStatus('dist', 'active', '采集中...');
+    setCalStatus('dist', 'active', '远点采集中...');
     setCalProgress('dist', 0, true);
-    showAlert('距离校准 1/2：请坐到约 ' + near + 'cm 处，保持不动 3 秒', 'info', '&#x1F3AF;');
-    var rNear = await captureDistancePoint(near, 3);
-    if (!(rNear > 0)) {
-      window._calibrating = false;
-      setCalStatus('dist', 'pending', '未校准');
-      showAlert('近点没采到样本：请让脸部完整出现在画面里再试一次', 'danger', '&#x26A0;');
-      return;
-    }
-    setCalProgress('dist', 0, true);
-    setCalStatus('dist', 'active', '第 2 点采集中...');
-    showAlert('近点好了！距离校准 2/2：请退到约 ' + far + 'cm 处，保持不动 3 秒', 'info', '&#x1F3AF;');
+    showAlert('补远点：请退到约 ' + far + 'cm 处，保持不动 3 秒', 'info', '&#x1F3AF;');
     var rFar = await captureDistancePoint(far, 3);
     window._calibrating = false;
     if (!(rFar > 0)) {
-      // 远点没采到就退回单点，别让用户白等
-      appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: null, nearRatio: rNear, farRatio: null, fit: null };
-      await dbPut('calibration', { key: 'distance_baseline', value: near, skinRatio: rNear, rawSamples: calSamples.dist, timestamp: Date.now() });
-      await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
-      setCalStatus('dist', 'done', near + ' cm（单点）');
-      showAlert('远点没采到样本，已按 ' + near + 'cm 做了单点校准；想更准可以再校准一次', 'warn', '&#x26A0;');
+      setCalStatus('dist', 'done', near + ' cm');
+      refreshCalDistButtons();
+      showAlert('远点没采到样本，先按 ' + near + 'cm 单点用着，需要时再补一次', 'warn', '&#x26A0;');
       return;
     }
+    var rNear = d.nearRatio;
     // 近点的脸应该明显比远点大，不然说明两次没拉开位置
     if (!(rNear > rFar * 1.05)) {
-      setCalStatus('dist', 'pending', '没采到有效两点');
-      showAlert('两次的面部大小几乎一样，位置好像没拉开，请重新校准', 'danger', '&#x26A0;');
+      setCalStatus('dist', 'done', near + ' cm');
+      refreshCalDistButtons();
+      showAlert('两次的面部大小几乎一样，位置好像没拉开，先按 ' + near + 'cm 单点，需要时重新补远点', 'danger', '&#x26A0;');
       return;
     }
     // 三个点一起拟合：近点 + 远点 + 设备起始参考点
@@ -977,20 +1001,33 @@
       // 拟合不收敛时退回单点模型
       appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: far, nearRatio: rNear, farRatio: rFar, fit: null };
       await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
-      setCalStatus('dist', 'done', near + ' cm（单点）');
-      showAlert('两点没拟合成功，已按 ' + near + 'cm 单点校准', 'warn', '&#x26A0;');
+      setCalStatus('dist', 'done', near + ' cm');
+      refreshCalDistButtons();
+      showAlert('两点没拟合成功，仍按 ' + near + 'cm 单点校准', 'warn', '&#x26A0;');
       return;
     }
     appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: far, nearRatio: rNear, farRatio: rFar, fit: fit };
     await dbPut('calibration', { key: 'distance_baseline', value: near, far: far, skinRatio: rNear, nearRatio: rNear, farRatio: rFar, fit: fit, timestamp: Date.now() });
     await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
     setCalStatus('dist', 'done', near + '/' + far + ' cm');
-    showAlert('距离校准完成：' + near + 'cm 和 ' + far + 'cm 两个点都记下了，测距会比单点更准', 'info', '&#x2705;');
+    refreshCalDistButtons();
+    showAlert('两点校准完成：' + near + 'cm 和 ' + far + 'cm 都记下了，测距更准了', 'info', '&#x2705;');
     } catch(err) {
       window._calibrating = false;
-      console.warn('calibrateDistance error:', err);
+      console.warn('addDistanceFarPoint error:', err);
       setCalStatus('dist', 'pending', '未校准');
     }
+  }
+
+
+  // 根据当前校准状态更新「补加远点」按钮：单点已校准→可点；两点完成→禁用显示完成
+  function refreshCalDistButtons() {
+    var farBtn = document.getElementById('btn-cal-dist-far');
+    if (!farBtn) return;
+    var d = (appState.calibrationData && appState.calibrationData.distance) || null;
+    if (d && d.fit) { farBtn.disabled = true; farBtn.textContent = '两点校准已完成 \u2713'; }
+    else if (d && d.nearRatio) { farBtn.disabled = false; farBtn.textContent = '补加远点，测距更准（可选）'; }
+    else { farBtn.disabled = true; farBtn.textContent = '补加远点，测距更准（可选）'; }
   }
 
 
@@ -1018,7 +1055,7 @@
       const trimmed = calSamples.ear.slice(1, -1);
       const avgEAR = (trimmed.reduce((a, b) => a + b, 0) / trimmed.length).toFixed(3);
       await dbPut('calibration', { key: 'ear_baseline', value: parseFloat(avgEAR), rawSamples: calSamples.ear, timestamp: Date.now() });
-      appState.calibrationData.ear = { value: parseFloat(avgEAR), rawValue: currentEARValue || 0.3 };
+      appState.calibrationData.ear = { value: parseFloat(avgEAR), rawValue: window.currentRawEAR || parseFloat(avgEAR) };
       await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
       setCalStatus('ear', 'done', avgEAR);
       showAlert('EAR基线校准完成：' + avgEAR, 'info', '&#x2705;');
@@ -1108,6 +1145,7 @@
 
   // 挂到全局给 onclick 用
   window.calibrateDistance = calibrateDistance;
+  window.addDistanceFarPoint = addDistanceFarPoint;
   window.calibrateEAR = calibrateEAR;
   window.calibratePosture = calibratePosture;
   window.calibrateAll = calibrateAll;
@@ -1141,6 +1179,7 @@
         if (nearInput) nearInput.value = cdDistNow.near;
         if (farInput && cdDistNow.far) farInput.value = cdDistNow.far;
       }
+      refreshCalDistButtons();
       const earCal = await dbGet('calibration', 'ear_baseline');
       if (earCal) {
         setCalStatus('ear', 'done', earCal.value.toFixed(3));
@@ -1851,6 +1890,7 @@
     settingsBackup._alertDurationDistance = appState.alertDurationDistance;
     settingsBackup._alertDurationPosture = appState.alertDurationPosture;
     settingsBackup._alertDurationBlink = appState.alertDurationBlink;
+    settingsBackup._remindGapSec = appState.remindGapSec;
   }
 
 
@@ -1863,6 +1903,7 @@
     appState.alertDurationDistance = settingsBackup._alertDurationDistance;
     appState.alertDurationPosture = settingsBackup._alertDurationPosture;
     appState.alertDurationBlink = settingsBackup._alertDurationBlink;
+    appState.remindGapSec = settingsBackup._remindGapSec;
     refreshSettingsUI();
     showAlert('设置已恢复为上次保存的值', 'info');
   }
@@ -1899,6 +1940,9 @@
     await dbPut('settings', { key: 'alertDurationDistance', value: appState.alertDurationDistance });
     await dbPut('settings', { key: 'alertDurationPosture', value: appState.alertDurationPosture });
     await dbPut('settings', { key: 'alertDurationBlink', value: appState.alertDurationBlink });
+    const remindGapEl = document.getElementById('setting-remind-gap-sec');
+    if (remindGapEl) appState.remindGapSec = Math.min(600, Math.max(10, +remindGapEl.value || 30));
+    await dbPut('settings', { key: 'remindGapSec', value: appState.remindGapSec });
 
 
     settingsBackup = JSON.parse(JSON.stringify(appState.thresholds));
@@ -1907,6 +1951,7 @@
     settingsBackup._alertDurationDistance = appState.alertDurationDistance;
     settingsBackup._alertDurationPosture = appState.alertDurationPosture;
     settingsBackup._alertDurationBlink = appState.alertDurationBlink;
+    settingsBackup._remindGapSec = appState.remindGapSec;
 
 
     showAlert('设置已保存', 'success');
@@ -1924,6 +1969,8 @@
     const intervalSecEl = document.getElementById('setting-interval-sec');
     if (intervalMinEl) intervalMinEl.value = appState.thresholds.intervalMin;
     if (intervalSecEl) intervalSecEl.value = appState.thresholds.intervalSec;
+    const remindGapEl = document.getElementById('setting-remind-gap-sec');
+    if (remindGapEl) remindGapEl.value = appState.remindGapSec || 30;
 
 
     const blinkSlider = document.getElementById('slider-blink');
@@ -2255,7 +2302,8 @@
         Object.keys(DEVICE_DEFS).forEach(k => { appState.devices[k] = true; });
         appState.connectedDevices = {};
         appState.user = { nickname:'', role:'student', avatarColor:CONSTANTS.DEFAULT_AVATAR_GRADIENT, firstTime:true, avatarImage:'' };
-        appState.thresholds = { distance:45, distanceWarn:55, intervalMin:0, intervalSec:30, interval:30, blink:10, blinkWarn:15, posture:70, postureWarn:80, ear:22 };
+        appState.thresholds = { distance:45, distanceWarn:55, intervalMin:20, intervalSec:0, interval:1200, blink:10, blinkWarn:15, posture:70, postureWarn:80, ear:22 };
+        appState.remindGapSec = 30;
         appState.thresholdsByDevice = null;
         initThresholdsByDevice();
         autoConnectSelfDevice();
@@ -2356,6 +2404,25 @@
       if (thresholdsRec && thresholdsRec.data) { appState.thresholds = thresholdsRec.data; }
       const thresholdsByDeviceRec = await dbGet('settings', 'thresholdsByDevice');
       if (thresholdsByDeviceRec && thresholdsByDeviceRec.data) { appState.thresholdsByDevice = thresholdsByDeviceRec.data; }
+      // 兼容旧版：旧「提醒间隔」默认 30 秒，既当连续用眼提醒间隔又当重复提醒间隔。
+      // 新版拆成两个设置：连续用眼提醒间隔（默认 20 分钟）+ 持续异常重复提醒间隔（默认 30 秒）。
+      (function() {
+        var _oldInt = (appState.thresholds && typeof appState.thresholds.interval === 'number') ? appState.thresholds.interval : 0;
+        var _migT = function(t) {
+          if (t && typeof t.interval === 'number' && t.interval > 0 && t.interval < 120) {
+            t.intervalMin = 20; t.intervalSec = 0; t.interval = 1200;
+          } else if (t && !(t.interval > 0)) {
+            t.intervalMin = 20; t.intervalSec = 0; t.interval = 1200;
+          }
+        };
+        _migT(appState.thresholds);
+        if (appState.thresholdsByDevice) {
+          for (var _dk in appState.thresholdsByDevice) {
+            if (appState.thresholdsByDevice.hasOwnProperty(_dk)) _migT(appState.thresholdsByDevice[_dk]);
+          }
+        }
+        if (_oldInt > 0 && _oldInt < 120) appState.remindGapSec = Math.min(600, Math.max(10, _oldInt));
+      })();
       // warn 阈值缺失时按比例推算
       if (!appState.thresholds.distanceWarn) appState.thresholds.distanceWarn = appState.thresholds.distance + 10;
       if (!appState.thresholds.blinkWarn) appState.thresholds.blinkWarn = appState.thresholds.blink + 5;
@@ -2372,6 +2439,8 @@
       if (restReminderSetting) appState.restReminder = restReminderSetting.value;
       const alertDurSetting = await dbGet('settings', 'alertPersistDuration');
       if (alertDurSetting) appState.alertPersistDuration = alertDurSetting.value;
+      const remindGapSetting = await dbGet('settings', 'remindGapSec');
+      if (remindGapSetting && remindGapSetting.value) appState.remindGapSec = Math.min(600, Math.max(10, remindGapSetting.value));
       // 恢复指定的摄像头设备
       const camDevRec = await dbGet('settings', 'cameraDeviceId');
       if (camDevRec && camDevRec.value) appState.cameraDeviceId = camDevRec.value;
