@@ -109,11 +109,22 @@ let monitorStream = null;
     });
   }
 
+  // 随包文件解压后的真实字节数。线上（GitHub Pages 等）会对 wasm/task 开 gzip，
+  // 这时 content-length 是压缩后的长度，拿它当分母会让进度冲过 100%，压缩传输时改用这里的固定值
+  var LOCAL_FILE_SIZES = {
+    'face_landmarker.task': 3758596,
+    'libs/mediapipe/wasm/vision_wasm_internal.wasm': 11153617
+  };
+
   // 读本地文件并按字节回报进度
   async function readLocalBytes(url, label, fromPct, toPct) {
     var resp = await fetch(url);
     if (!resp.ok) throw new Error(url + ' 返回 HTTP ' + resp.status);
     var total = parseInt(resp.headers.get('content-length') || '0', 10);
+    // gzip/br 传输时 content-length 和实际读出的解压字节对不上，弃用
+    var contentEncoding = (resp.headers.get('content-encoding') || '').toLowerCase();
+    if (contentEncoding && contentEncoding !== 'identity') total = 0;
+    if (!total) total = LOCAL_FILE_SIZES[url] || 0;
     if (!resp.body || !total) {
       var whole = new Uint8Array(await resp.arrayBuffer());
       window._updateAILoadingProgress && window._updateAILoadingProgress(toPct, label + ' ' + (whole.length / 1048576).toFixed(1) + ' MB');
@@ -128,7 +139,7 @@ let monitorStream = null;
       chunks.push(step.value);
       loaded += step.value.length;
       window._updateAILoadingProgress && window._updateAILoadingProgress(
-        fromPct + (toPct - fromPct) * (loaded / total),
+        fromPct + (toPct - fromPct) * Math.min(1, loaded / total),
         label + ' ' + (loaded / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' MB'
       );
     }
@@ -306,7 +317,9 @@ let monitorStream = null;
   // EAR 用 6 个眼睛关键点算
   // 左眼从外角 33 起，上眼睑 160 和 158、内角 133、下眼睑 153 和 144
   // 右眼反向对应，内角 362、上眼睑 385 和 387、外角 263、下眼睑 373 和 380
-  function calculateEAR(landmarks) {
+  // 关键点 x 按画面宽度归一化、y 按高度归一化：竖屏手机 720×960 算出来的 EAR 只有 4:3 横屏（640×480）的 0.56 倍，
+  // 同一个 0.22 阈值在手机上睁着眼也会被判成偏低。aspectScale 把当前画幅折算回 4:3 横屏基准，电脑上为 1 不变
+  function calculateEAR(landmarks, aspectScale) {
     if (!landmarks || landmarks.length < 400) return 0.3;  // 关键点异常时给默认值
     try {
     // 左眼 EAR
@@ -325,7 +338,8 @@ let monitorStream = null;
     const rightEAR = rightHoriz > 0.0001 ? rightVert / rightHoriz : 0.3;
 
 
-    return (leftEAR + rightEAR) / 2;
+    var earAspect = (typeof aspectScale === 'number' && aspectScale > 0) ? aspectScale : 1;
+    return ((leftEAR + rightEAR) / 2) * earAspect;
     } catch(e) { return 0.3; }
   }
 

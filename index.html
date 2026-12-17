@@ -712,11 +712,15 @@
           </div>
           <div class="calibration-grid">
             <div class="calibration-item">
-              <div class="calibration-item-label">面部距离校准</div>
+              <div class="calibration-item-label">面部距离校准（两点）</div>
               <div class="calibration-item-value" id="cal-dist">未校准</div>
-              <div class="calibration-item-status pending" id="cal-dist-status">待校准（请坐在40cm处）</div>
+              <div class="calibration-item-status pending" id="cal-dist-status">待校准（近点 30cm + 远点 60cm）</div>
+              <div class="cal-points-row">
+                <label class="cal-point-field">近点 <input type="number" id="cal-dist-near" min="15" max="60" step="1" inputmode="numeric" value="30"> cm</label>
+                <label class="cal-point-field">远点 <input type="number" id="cal-dist-far" min="30" max="120" step="1" inputmode="numeric" value="60"> cm</label>
+              </div>
               <div class="cal-progress-bar"><div class="cal-progress-fill" id="cal-dist-progress"></div></div>
-              <button class="calibrate-btn" id="btn-cal-dist" onclick="calibrateDistance()">校准距离</button>
+              <button class="calibrate-btn" id="btn-cal-dist" onclick="calibrateDistance()">校准距离（两点）</button>
             </div>
             <div class="calibration-item">
               <div class="calibration-item-label">眼睛EAR基线</div>
@@ -740,7 +744,7 @@
           <details class="measure-note">
             <summary>测量原理与误差说明</summary>
             <div class="measure-note-body">
-              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差，校准后更接近。</p>
+              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差。校准填上你自己能坐准的近点和远点（比如 30cm 和 60cm），先在近点停 3 秒、再到远点停 3 秒，程序拿这两个点加上设备起始参考点一起拟合，比只用一个点更准；只做一个点也能用。</p>
               <p>眨眼：按眼部关键点的开合比例计算，戴眼镜、逆光或侧脸时会偏差，可以用 EAR 校准补偿。</p>
               <p>坐姿：按头部倾角估算，反映低头和偏头，测不到驼背。</p>
               <p>这些数值用于习惯提醒，不能代替视力检查，也不构成诊断依据。</p>
@@ -978,6 +982,7 @@
           <!-- 阈值设置 -->
           <div class="settings-card">
             <div class="settings-title">&#x1F4CA; 监测阈值设置</div>
+            <div id="threshold-device-hint" style="font-size:0.72rem;color:var(--muted);margin:-2px 0 10px;line-height:1.5;">当前设备：桌面。手机 / 平板 / 桌面各存一套阈值，切换设备会用各自那一套</div>
             <div class="form-group">
               <label class="form-label">距离预警阈值（cm）</label>
               <input type="range" class="form-slider" id="slider-distance" min="20" max="80" value="40">

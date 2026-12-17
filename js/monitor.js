@@ -27,19 +27,21 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
   // 模型加载进度
   window._updateAILoadingProgress = function(percent, text) {
+    // 百分比封顶在 0-100，任何来源的进度都不许显示成 110%
+    var pct = Math.max(0, Math.min(100, Number(percent) || 0));
     var bar = document.getElementById('ai-loading-progress');
     var label = document.getElementById('ai-loading-text');
-    if (bar) bar.style.width = Math.max(0, Math.min(100, percent)) + '%';
+    if (bar) bar.style.width = pct + '%';
     if (label) label.textContent = text || '';
     // 同步更新全屏加载界面进度条
     var fullBar = document.getElementById('loading-progress-fill');
     var fullText = document.getElementById('loading-progress-text');
-    if (fullBar) fullBar.style.width = Math.max(0, Math.min(100, percent)) + '%';
+    if (fullBar) fullBar.style.width = pct + '%';
     if (fullText) fullText.textContent = text || '';
     // 加载时按钮带进度，防误判卡死
     if (window._modelLoadingUI) {
       var loadBtn = document.getElementById('btn-start-monitor');
-      if (loadBtn) loadBtn.textContent = '模型加载中 ' + Math.round(percent) + '%';
+      if (loadBtn) loadBtn.textContent = '模型加载中 ' + Math.round(pct) + '%';
     }
   };
 
@@ -257,10 +259,16 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
     const dev = appState.selectedMonitorDevice || 'laptop';
     if (!appState.devices[dev]) { showAlert('该设备已禁用', 'warn', '&#x26A0;'); return; }
     const def = DEVICE_DEFS[dev];
-    // camera 类设备无需预连接，直接获取视频流
+    // camera 类设备无需预连接，直接获取视频流；手机/平板打开的就是本机，也视为已连接
     if (def && def.connType !== 'camera' && !appState.connectedDevices[dev]) {
-      showAlert('请先连接 ' + def.name, 'warn', '&#x26A0;');
-      return;
+      var isSelfDevice = (dev === 'phone' && IS_MOBILE && !IS_TABLET) || (dev === 'tablet' && IS_TABLET);
+      if (isSelfDevice) {
+        appState.connectedDevices[dev] = true;
+        refreshDeviceCards();
+      } else {
+        showAlert('请先连接 ' + def.name, 'warn', '&#x26A0;');
+        return;
+      }
     }
 
 
@@ -813,7 +821,8 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
 
             // 原始 EAR，偶尔算出 NaN，下一行兜个值
-            const earValueRaw = calculateEAR(landmarks);
+            // 画幅折算：竖屏 720×960 的 EAR 只有 640×480 的 0.56 倍，先折回 4:3 横屏基准再和阈值比
+            const earValueRaw = calculateEAR(landmarks, (4 / 3) * (h / w));
             const earValue = (isNaN(earValueRaw) || !isFinite(earValueRaw)) ? 0.25 : earValueRaw;
             currentEARValue = earValue;
 
@@ -894,7 +903,11 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
             let distCm = 50;
             const calDist = appState.calibrationData.distance;
-            if (calDist && calDist.skinRatio > 0.01) {
+            if (calDist && calDist.fit && calDist.fit.a > 0 && calDist.fit.b > 0) {
+              // 两点校准拟合出的幂律 D = a·r^(-b)，近点远点都对得上，比单点比例更准
+              distCm = Math.round(calDist.fit.a * Math.pow(Math.max(0.01, correctedFaceWidthNorm), -calDist.fit.b));
+            } else if (calDist && calDist.skinRatio > 0.01) {
+              // 单点校准：D = 校准距离 × 校准时的面部宽度占比 / 当前占比
               distCm = Math.round(calDist.value * (calDist.skinRatio / Math.max(0.01, correctedFaceWidthNorm)));
             } else {
               // 经验公式，手机/平板/桌面使用不同的基准系数
@@ -964,9 +977,9 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
 
 
-            var distScale = (typeof deviceDistanceScale === 'function') ? deviceDistanceScale() : 1;
-            var distBadTh = appState.thresholds.distance * distScale;
-            var distWarnTh = appState.thresholds.distanceWarn * distScale;
+            // 阈值已经按设备分开存（桌面/平板/手机各一套），这里直接用，不再乘系数
+            var distBadTh = appState.thresholds.distance;
+            var distWarnTh = appState.thresholds.distanceWarn;
             const distLevel = smoothDistCm < distBadTh ? 'bad' : (smoothDistCm < distWarnTh ? 'warn' : 'good');
             // pitch 分越高越严格，低于阈值转 warn 或 bad
             const pitchLevel = smoothPosture > appState.thresholds.postureWarn ? 'good' : (smoothPosture > appState.thresholds.posture ? 'warn' : 'bad');
@@ -1189,7 +1202,10 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
           const combinedRatio = normalizedSkinArea * 0.7 + correctedSkinRatio * 0.3;
           let distCm = 50;
           const calDist = appState.calibrationData.distance;
-          if (calDist && calDist.skinRatio > 0.001) {
+          if (calDist && calDist.fit && calDist.fit.a > 0 && calDist.fit.b > 0) {
+            // 两点校准拟合（采样用的就是 currentSkinRatio 即 correctedSkinRatio，这里同口径代入）
+            distCm = Math.round(calDist.fit.a * Math.pow(Math.max(0.001, correctedSkinRatio), -calDist.fit.b));
+          } else if (calDist && calDist.skinRatio > 0.001) {
             distCm = Math.round(calDist.value * Math.sqrt(Math.max(0.001, calDist.skinRatio) / Math.max(0.001, combinedRatio)));
           } else {
             // 不同设备使用不同的基准参数
@@ -1308,8 +1324,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
           const smoothBlinkRate = blinkRate === -1 ? -1 : Math.round(window._smoothBlinkRate);
 
 
-          var distScale2 = (typeof deviceDistanceScale === 'function') ? deviceDistanceScale() : 1;
-          const distLevel = smoothDistCm < appState.thresholds.distance * distScale2 ? 'bad' : (smoothDistCm < appState.thresholds.distanceWarn * distScale2 ? 'warn' : 'good');
+          const distLevel = smoothDistCm < appState.thresholds.distance ? 'bad' : (smoothDistCm < appState.thresholds.distanceWarn ? 'warn' : 'good');
           const postureLevel = smoothPosture > appState.thresholds.postureWarn ? 'good' : (smoothPosture > appState.thresholds.posture ? 'warn' : 'bad');
           const earLevel = smoothEAR < earThreshold * 0.7 ? 'bad' : (smoothEAR < earThreshold ? 'warn' : 'good');
           const blinkLevel = smoothBlinkRate < appState.thresholds.blink ? 'bad' : (smoothBlinkRate < appState.thresholds.blinkWarn ? 'warn' : 'good');
@@ -1340,7 +1355,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
           // 按时间间隔计算，不再显示“采集中”
           var displayBlinkRate = Math.round(smoothBlinkRate);
           if (displayBlinkRate < 0) displayBlinkRate = 0;
-          updateMetricValue('m-blink-rate', displayBlinkRate + ' 次/分', displayBlinkRate < 10 ? 'bad' : (displayBlinkRate < 15 ? 'warn' : 'good'));
+          updateMetricValue('m-blink-rate', displayBlinkRate + ' 次/分', displayBlinkRate < appState.thresholds.blink ? 'bad' : (displayBlinkRate < appState.thresholds.blinkWarn ? 'warn' : 'good'));
           updateMonitorStatus('face', 'warn', '降级模式: YCbCr肤色检测 (MediaPipe未就绪)');
           updateMonitorStatus('ear', earLevel, '眨眼检测: ' + smoothBlinkRate + '次/分');
           updateMonitorStatus('dist', distLevel, '距离估算: ' + smoothDistCm + 'cm');
@@ -1618,6 +1633,8 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
   var metricNameCN = { distance: '面部距离', posture: '前后坐姿', pitch: '前后坐姿', yaw: '左右偏转', blink: '眨眼频率' };
     var metricDurationKey = { distance: 'alertDurationDistance', posture: 'alertDurationPosture', pitch: 'alertDurationPosture', yaw: 'alertDurationPosture', blink: 'alertDurationBlink' };
   function checkPersistentAlert(level, metricName) {
+    // 校准期间要用户贴到近点、退到远点，越界提醒先静音，免得一路乱叫
+    if (window._calibrating) return;
     var durationKey = metricDurationKey[metricName] || 'alertPersistDuration';
     var threshold = appState[durationKey] || appState.alertPersistDuration || 5;
     if (level === 'bad') {

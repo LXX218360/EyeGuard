@@ -168,12 +168,71 @@
     if (IS_MOBILE || d === 'phone') return 'phone';
     return 'desktop';
   }
-  // 手机离脸近，平板次之，桌面最远，阈值乘一个系数
+  // 手机离脸近，平板次之，桌面最远：同一套场景预设按设备折算视距阈值
+  var DEVICE_DIST_SCALE = { phone: 0.65, tablet: 0.80, desktop: 1.0 };
   function deviceDistanceScale() {
+    return DEVICE_DIST_SCALE[deviceKind()] || 1.0;
+  }
+
+  // 按设备系数从桌面基准阈值折算出另一台设备的默认阈值（视距随设备缩放，眨眼/坐姿/时间沿用）
+  function scaleThresholdsForDevice(base, kind) {
+    var k = DEVICE_DIST_SCALE[kind] || 1.0;
+    var out = {};
+    for (var key in base) out[key] = base[key];
+    out.distance = Math.max(20, Math.round(base.distance * k));
+    out.distanceWarn = Math.max(out.distance + 1, Math.round(base.distanceWarn * k));
+    return out;
+  }
+
+  // 阈值按设备分开存：桌面、平板、手机各一套（appState.thresholds 始终指向当前设备那一套）
+  function initThresholdsByDevice() {
+    var saved = (appState.thresholdsByDevice && typeof appState.thresholdsByDevice === 'object') ? appState.thresholdsByDevice : {};
+    var map = {};
+    // 老版本只存过一整套全局阈值，当作桌面那套；手机、平板按设备系数折出来
+    map.desktop = saved.desktop || JSON.parse(JSON.stringify(appState.thresholds));
+    map.tablet = saved.tablet || scaleThresholdsForDevice(map.desktop, 'tablet');
+    map.phone = saved.phone || scaleThresholdsForDevice(map.desktop, 'phone');
+    // 新版本加的字段老记录里没有，用桌面那套补齐
+    ['tablet', 'phone'].forEach(function(k) {
+      for (var key in map.desktop) if (map[k][key] === undefined) map[k][key] = map.desktop[key];
+    });
+    appState.thresholdsByDevice = map;
+    appState.thresholds = map[deviceKind()];
+  }
+
+  // 切换监测设备后换上对应的阈值；场景预设模式下按新设备重新折算
+  function applyThresholdsForDevice() {
+    if (!appState.thresholdsByDevice) return;
     var k = deviceKind();
-    if (k === 'phone') return 0.65;
-    if (k === 'tablet') return 0.80;
-    return 1.0;
+    if (!appState.thresholdsByDevice[k]) appState.thresholdsByDevice[k] = scaleThresholdsForDevice(appState.thresholdsByDevice.desktop, k);
+    appState.thresholds = appState.thresholdsByDevice[k];
+    dbPut('settings', { key: 'thresholds', data: appState.thresholds });
+    if (appState.scene && appState.scene !== 'custom') {
+      applyScenePreset(appState.scene);
+    } else {
+      // 自定义模式：场景条上的三个数也跟着换成当前设备的
+      var t = appState.thresholds;
+      var distEl = document.getElementById('scene-threshold-dist');
+      var timeEl = document.getElementById('scene-threshold-time');
+      var blinkEl = document.getElementById('scene-threshold-blink');
+      if (distEl) distEl.textContent = t.distance + 'cm';
+      if (timeEl) timeEl.textContent = t.interval + '分钟';
+      if (blinkEl) blinkEl.textContent = t.blink + '次/min';
+      refreshSettingsUI();
+    }
+  }
+
+  // 记住当前设备这一套阈值（滑块、场景、保存按钮都走这里）
+  function persistThresholds() {
+    if (appState.thresholdsByDevice) appState.thresholdsByDevice[deviceKind()] = appState.thresholds;
+    dbPut('settings', { key: 'thresholds', data: appState.thresholds });
+    if (appState.thresholdsByDevice) dbPut('settings', { key: 'thresholdsByDevice', data: appState.thresholdsByDevice });
+  }
+
+  // 本机（手机/平板）就是当前监测设备，打开页面即视为已连接
+  function autoConnectSelfDevice() {
+    if (IS_TABLET) appState.connectedDevices['tablet'] = true;
+    else if (IS_MOBILE) appState.connectedDevices['phone'] = true;
   }
 
 
@@ -205,6 +264,7 @@
     permissions: { camera:'prompt', bluetooth:'prompt', usb:'prompt', notification:'default', autoRequestNotification: true },
     scene: 'office',
     thresholds: { distance:40, distanceWarn:50, intervalMin:0, intervalSec:30, interval:30, blink:10, blinkWarn:15, posture:70, postureWarn:80, ear:22, alertDuration:3 },
+    thresholdsByDevice: null,
     alertSound: true,
     restReminder: true,
     alertPersistDuration: 5,
@@ -788,47 +848,156 @@
   }
 
 
+  // 当前设备的测距起始参考点：未校准时默认公式（10 + baseDist·baseRef/r）在 r=baseRef 处的取值，
+  // 也就是“起始点”，和用户给的两个校准点一起参与拟合
+  function deviceDistanceBaseline() {
+    var k = (typeof deviceKind === 'function') ? deviceKind() : 'desktop';
+    if (k === 'phone') return { r: 0.15, d: 50 };   // 10 + 40
+    if (k === 'tablet') return { r: 0.14, d: 55 };  // 10 + 45
+    return { r: 0.15, d: 55 };                      // 10 + 45
+  }
+
+
+  // 距离拟合 D = a * r^(-b)：对数域加权最小二乘 lnD = ln a - b·ln r
+  // 使用者给的两个校准点权重 1，设备起始参考点权重 0.3（只做兜底约束，不抢实际测出来的两点）
+  function fitDistanceCurve(points) {
+    var sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (var i = 0; i < points.length; i++) {
+      var pt = points[i];
+      if (!pt || !(pt.r > 0) || !(pt.d > 0)) continue;
+      var w = (typeof pt.w === 'number' && pt.w > 0) ? pt.w : 1;
+      var x = Math.log(pt.r), y = Math.log(pt.d);
+      sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
+    }
+    if (sw <= 0) return null;
+    var denom = sw * sxx - sx * sx;
+    if (Math.abs(denom) < 1e-9) return null;   // 两个点的宽度几乎一样，斜率定不出来
+    var m = (sw * sxy - sx * sy) / denom;       // m = -b
+    var b = -m;
+    // 小孔成像理论上是 1/r（b=1），偏离太多说明两点没拉开或采样异常，宁可不拟合
+    if (!(b > 0.4 && b < 1.8)) return null;
+    var a = Math.exp((sy - m * sx) / sw);
+    if (!(a > 0) || !isFinite(a)) return null;
+    return { a: a, b: b };
+  }
+
+
+  // 采一个距离点：保持 positionCm 处 seconds 秒，取中间样本的截尾平均（去掉最大最小各一个）
+  async function captureDistancePoint(positionCm, seconds) {
+    calSamples.dist = [];
+    var statusEl = document.getElementById('cal-dist-status');
+    var total = seconds * 1000, start = Date.now();
+    return await new Promise(function(resolve) {
+      var timer = setInterval(function() {
+        var elapsed = Date.now() - start;
+        setCalProgress('dist', Math.min(100, elapsed / total * 100), true);
+        var r = window.currentSkinRatio;
+        var ok = (r > 0.001 && isFinite(r));
+        if (ok) calSamples.dist.push(r);
+        if (statusEl) {
+          var left = Math.max(0, Math.ceil((total - elapsed) / 1000));
+          if (ok) {
+            var shown = collectCalSample('dist');
+            statusEl.textContent = '保持 ' + positionCm + 'cm · 读数 ' + (shown > 0 ? shown + 'cm' : '--') + ' · 剩 ' + left + ' 秒';
+          } else {
+            statusEl.textContent = '没看到人脸，请把脸放进画面 · 剩 ' + left + ' 秒';
+          }
+        }
+        if (elapsed >= total) {
+          clearInterval(timer);
+          setCalProgress('dist', 100, false);
+          if (calSamples.dist.length < 4) { resolve(0); return; }
+          var arr = calSamples.dist.slice().sort(function(x, y) { return x - y; });
+          var trimmed = arr.slice(1, -1);
+          var sum = 0;
+          for (var i = 0; i < trimmed.length; i++) sum += trimmed[i];
+          resolve(sum / trimmed.length);
+        }
+      }, 200);
+    });
+  }
+
+
   async function calibrateDistance() {
     try {
     if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
+    // 两个校准距离由用户自己填，不合规就纠正
+    var nearEl = document.getElementById('cal-dist-near');
+    var farEl = document.getElementById('cal-dist-far');
+    var near = nearEl ? parseFloat(nearEl.value) : 30;
+    var far = farEl ? parseFloat(farEl.value) : 60;
+    if (!(near >= 15 && near <= 60)) { near = 30; if (nearEl) nearEl.value = 30; }
+    if (!(far >= 30 && far <= 120)) { far = 60; if (farEl) farEl.value = 60; }
+    if (far < near + 15) {
+      far = Math.min(120, Math.round(near + 25));
+      if (farEl) farEl.value = far;
+      showAlert('远点至少要比近点远 15cm，已自动改成 ' + far + 'cm', 'info', '&#x1F4CF;');
+    }
+    near = Math.round(near); far = Math.round(far);
+    window._calibrating = true;
     setCalStatus('dist', 'active', '采集中...');
     setCalProgress('dist', 0, true);
-    calSamples.dist = [];
-    showAlert('校准中：请坐在40cm处，保持不动3秒', 'info', '&#x1F3AF;');
-    let elapsed = 0;
-    const interval = setInterval(() => {
-      elapsed += 200;
-      setCalProgress('dist', Math.min(100, (elapsed / 3000) * 100), true);
-      const s = collectCalSample('dist');
-      if (s > 0) calSamples.dist.push(s);
-    }, 200);
-    await new Promise(r => setTimeout(r, 3000));
-    clearInterval(interval);
-    setCalProgress('dist', 100, false);
-    if (calSamples.dist.length > 3) {
-      // 200ms 采一格，三秒约十五个样本，少于四个判失败
-      // 排序后去掉首尾各一个再平均，抑制眨眼瞬间的脸部抖动
-      calSamples.dist.sort((a, b) => a - b);
-      const trimmed = calSamples.dist.slice(1, -1);
-      const avgDist = Math.round(trimmed.reduce((a, b) => a + b, 0) / trimmed.length);
-      // 以 40cm 为基准点，用户按提示坐到位
-      const targetDist = 40;
-      await dbPut('calibration', { key: 'distance_baseline', value: targetDist, rawSamples: calSamples.dist, timestamp: Date.now() });
-      appState.calibrationData.distance = { value: targetDist, skinRatio: currentSkinRatio || 0.15 };
-      await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
-      setCalStatus('dist', 'done', targetDist + ' cm');
-      showAlert('距离校准完成：基准距离 ' + targetDist + 'cm', 'info', '&#x2705;');
-    } else {
+    showAlert('距离校准 1/2：请坐到约 ' + near + 'cm 处，保持不动 3 秒', 'info', '&#x1F3AF;');
+    var rNear = await captureDistancePoint(near, 3);
+    if (!(rNear > 0)) {
+      window._calibrating = false;
       setCalStatus('dist', 'pending', '未校准');
-      showAlert('距离校准失败：未采集到足够数据，请让摄像头画面中出现面部', 'danger', '&#x26A0;');
+      showAlert('近点没采到样本：请让脸部完整出现在画面里再试一次', 'danger', '&#x26A0;');
+      return;
     }
-    } catch(err) { console.warn('calibrateDistance error:', err); setCalStatus('dist', 'pending', '未校准'); }
+    setCalProgress('dist', 0, true);
+    setCalStatus('dist', 'active', '第 2 点采集中...');
+    showAlert('近点好了！距离校准 2/2：请退到约 ' + far + 'cm 处，保持不动 3 秒', 'info', '&#x1F3AF;');
+    var rFar = await captureDistancePoint(far, 3);
+    window._calibrating = false;
+    if (!(rFar > 0)) {
+      // 远点没采到就退回单点，别让用户白等
+      appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: null, nearRatio: rNear, farRatio: null, fit: null };
+      await dbPut('calibration', { key: 'distance_baseline', value: near, skinRatio: rNear, rawSamples: calSamples.dist, timestamp: Date.now() });
+      await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
+      setCalStatus('dist', 'done', near + ' cm（单点）');
+      showAlert('远点没采到样本，已按 ' + near + 'cm 做了单点校准；想更准可以再校准一次', 'warn', '&#x26A0;');
+      return;
+    }
+    // 近点的脸应该明显比远点大，不然说明两次没拉开位置
+    if (!(rNear > rFar * 1.05)) {
+      setCalStatus('dist', 'pending', '没采到有效两点');
+      showAlert('两次的面部大小几乎一样，位置好像没拉开，请重新校准', 'danger', '&#x26A0;');
+      return;
+    }
+    // 三个点一起拟合：近点 + 远点 + 设备起始参考点
+    var baseline = deviceDistanceBaseline();
+    var pts = [
+      { r: rNear, d: near, w: 1 },
+      { r: rFar, d: far, w: 1 },
+      { r: baseline.r, d: baseline.d, w: 0.3 }
+    ];
+    var fit = fitDistanceCurve(pts);
+    if (!fit) {
+      // 拟合不收敛时退回单点模型
+      appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: far, nearRatio: rNear, farRatio: rFar, fit: null };
+      await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
+      setCalStatus('dist', 'done', near + ' cm（单点）');
+      showAlert('两点没拟合成功，已按 ' + near + 'cm 单点校准', 'warn', '&#x26A0;');
+      return;
+    }
+    appState.calibrationData.distance = { value: near, skinRatio: rNear, near: near, far: far, nearRatio: rNear, farRatio: rFar, fit: fit };
+    await dbPut('calibration', { key: 'distance_baseline', value: near, far: far, skinRatio: rNear, nearRatio: rNear, farRatio: rFar, fit: fit, timestamp: Date.now() });
+    await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
+    setCalStatus('dist', 'done', near + '/' + far + ' cm');
+    showAlert('距离校准完成：' + near + 'cm 和 ' + far + 'cm 两个点都记下了，测距会比单点更准', 'info', '&#x2705;');
+    } catch(err) {
+      window._calibrating = false;
+      console.warn('calibrateDistance error:', err);
+      setCalStatus('dist', 'pending', '未校准');
+    }
   }
 
 
   async function calibrateEAR() {
     try {
     if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
+    window._calibrating = true;
     setCalStatus('ear', 'active', '采集中...');
     setCalProgress('ear', 0, true);
     calSamples.ear = [];
@@ -842,6 +1011,7 @@
     }, 200);
     await new Promise(r => setTimeout(r, 2000));
     clearInterval(interval);
+    window._calibrating = false;
     setCalProgress('ear', 100, false);
     if (calSamples.ear.length > 2) {
       calSamples.ear.sort((a, b) => a - b);
@@ -863,6 +1033,7 @@
   async function calibratePosture() {
     try {
     if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
+    window._calibrating = true;
     setCalStatus('posture', 'active', '采集中...');
     setCalProgress('posture', 0, true);
     calSamples.posture = [];
@@ -880,6 +1051,7 @@
     }, 200);
     await new Promise(r => setTimeout(r, 2000));
     clearInterval(interval);
+    window._calibrating = false;
     setCalProgress('posture', 100, false);
     console.log('[校准坐姿] 采集结束，样本数:', calSamples.posture.length, '样本:', calSamples.posture);
     if (calSamples.posture.length > 2) {
@@ -910,59 +1082,23 @@
     if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
     const btn = document.getElementById('btn-cal-all');
     btn.disabled = true;
-    btn.textContent = '校准中，请保持坐姿不动5秒...';
-    showAlert('一键校准：请坐在40cm处，坐直，保持睁眼5秒', 'info', '&#x1F3AF;');
-    setCalStatus('dist', 'active', '采集中...');
-    setCalStatus('ear', 'active', '采集中...');
-    setCalStatus('posture', 'active', '采集中...');
-    calSamples = { dist: [], ear: [], posture: [] };
-    const interval = setInterval(() => {
-      const d = collectCalSample('dist'); if (d > 0) calSamples.dist.push(d);
-      const e = collectCalSample('ear'); if (e > 0) calSamples.ear.push(e);
-      // 坐姿采集原始值（未应用校准偏移）
-      const p = (typeof window.currentRawPostureScore === 'number' && !isNaN(window.currentRawPostureScore)) ? window.currentRawPostureScore : 0;
-      if (p > 0) calSamples.posture.push(p);
-    }, 500);
-    await new Promise(r => setTimeout(r, 5000));
-    clearInterval(interval);
-    // 处理结果
-    function avg(arr) {
-      if (arr.length < 3) return null;
-      arr.sort((a, b) => a - b);
-      const t = arr.slice(1, -1);
-      return t.reduce((a, b) => a + b, 0) / t.length;
-    }
-    const distResult = avg(calSamples.dist);
-    const earResult = avg(calSamples.ear);
-    const postureResult = avg(calSamples.posture);
-    if (distResult !== null) {
-      const targetDist = 40;
-      await dbPut('calibration', { key: 'distance_baseline', value: targetDist, rawSamples: calSamples.dist, timestamp: Date.now() });
-      appState.calibrationData.distance = { value: targetDist, skinRatio: currentSkinRatio || 0.15 };
-      await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
-      setCalStatus('dist', 'done', targetDist + ' cm');
-    } else { setCalStatus('dist', 'pending', '未校准'); }
-    if (earResult !== null) {
-      const earVal = parseFloat(earResult.toFixed(3));
-      await dbPut('calibration', { key: 'ear_baseline', value: earVal, rawSamples: calSamples.ear, timestamp: Date.now() });
-      appState.calibrationData.ear = earVal;
-      setCalStatus('ear', 'done', earVal.toFixed(3));
-    } else { setCalStatus('ear', 'pending', '未校准'); }
-    if (postureResult !== null) {
-      const postureVal = Math.round(postureResult);
-      const factor = parseFloat((90 / postureVal).toFixed(4));
-      const normalizedY = window.currentNormalizedY || 0.35;
-      await dbPut('calibration', { key: 'posture_baseline', factor: factor, value: postureVal, normalizedY: normalizedY, rawSamples: calSamples.posture, timestamp: Date.now() });
-      appState.calibrationData.posture = { factor: factor, normalizedY: normalizedY };
-      await dbPut('settings', { key:'calibrationData', data: appState.calibrationData });
-      setCalStatus('posture', 'done', factor + 'x');
-    } else { setCalStatus('posture', 'pending', '未校准'); }
+    btn.textContent = '校准中，跟着提示做动作...';
+    // 和单项按钮走同一套流程，避免两处逻辑不一致
+    window._calibrating = true;
+    await calibrateDistance();
+    window._calibrating = true;
+    await calibrateEAR();
+    window._calibrating = true;
+    await calibratePosture();
+    window._calibrating = false;
     btn.disabled = false;
     btn.textContent = '一键校准全部';
-    const count = (distResult !== null ? 1 : 0) + (earResult !== null ? 1 : 0) + (postureResult !== null ? 1 : 0);
+    var cd = appState.calibrationData || {};
+    var count = (cd.distance ? 1 : 0) + (cd.ear ? 1 : 0) + (cd.posture ? 1 : 0);
     if (count === 3) showAlert('全部校准完成！', 'info', '&#x2705;');
-    else showAlert('校准完成 ' + count + '/3 项，部分数据不足', 'warn', '&#x26A0;');
+    else showAlert('校准完成 ' + count + '/3 项，没完成的可以单独再点一次', 'warn', '&#x26A0;');
     } catch(err) {
+      window._calibrating = false;
       console.warn('calibrateAll error:', err);
       var btn2 = document.getElementById('btn-cal-all');
       if (btn2) { btn2.disabled = false; btn2.textContent = '一键校准全部'; }
@@ -982,11 +1118,28 @@
     try {
       const distCal = await dbGet('calibration', 'distance_baseline');
       if (distCal) {
-        setCalStatus('dist', 'done', distCal.value + ' cm');
+        var distLabel = distCal.far ? (distCal.value + '/' + distCal.far + ' cm') : (distCal.value + ' cm');
+        setCalStatus('dist', 'done', distLabel);
         // 内存里没有就翻校准表恢复
         if (!appState.calibrationData.distance) {
-          appState.calibrationData.distance = { value: distCal.value, skinRatio: distCal.skinRatio || 0.15 };
+          appState.calibrationData.distance = {
+            value: distCal.value,
+            skinRatio: distCal.skinRatio || 0.15,
+            near: distCal.value,
+            far: distCal.far || null,
+            nearRatio: distCal.nearRatio || null,
+            farRatio: distCal.farRatio || null,
+            fit: distCal.fit || null
+          };
         }
+      }
+      // 回填上次校准用的两个距离，方便直接再校一次
+      var cdDistNow = appState.calibrationData && appState.calibrationData.distance;
+      if (cdDistNow && cdDistNow.near) {
+        var nearInput = document.getElementById('cal-dist-near');
+        var farInput = document.getElementById('cal-dist-far');
+        if (nearInput) nearInput.value = cdDistNow.near;
+        if (farInput && cdDistNow.far) farInput.value = cdDistNow.far;
       }
       const earCal = await dbGet('calibration', 'ear_baseline');
       if (earCal) {
@@ -1513,39 +1666,43 @@
   });
 
 
-  function applyScenePreset(scene) {
+  function applyScenePreset(scene, opts) {
     const preset = SCENE_PRESETS[scene];
     if (!preset) return;
-    // 手机/平板的视距阈值会自动按设备缩放，标签显示实际生效值
+    // 视距阈值按当前设备折算：办公 45cm，手机上就是 29cm，平板上 36cm
     var ds = (typeof deviceDistanceScale === 'function') ? deviceDistanceScale() : 1;
+    var sceneDist = Math.max(20, Math.round(preset.dist * ds));
+    var sceneDistWarn = Math.max(sceneDist + 1, Math.round(preset.distWarn * ds));
     document.getElementById('scene-current-name').textContent = preset.name;
     if (scene === 'custom') {
-      // 自定义模式沿用当前阈值
+      // 自定义模式沿用当前设备这一套阈值
       const t = appState.thresholds;
       document.getElementById('scene-threshold-dist').textContent = t.distance + 'cm';
       document.getElementById('scene-threshold-time').textContent = t.interval + '分钟';
       document.getElementById('scene-threshold-blink').textContent = t.blink + '次/min';
-      // 切到设置页让用户自己设阈值
-      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-      document.getElementById('page-settings').classList.add('active');
-      const settingsNav = document.querySelector('.nav-item[data-page="settings"]');
-      if (settingsNav) settingsNav.classList.add('active');
+      // 点「自定义」按钮时切到设置页让用户自己设阈值；启动恢复时传 nav:false 不跳页
+      if (!opts || opts.nav !== false) {
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+        document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+        document.getElementById('page-settings').classList.add('active');
+        const settingsNav = document.querySelector('.nav-item[data-page="settings"]');
+        if (settingsNav) settingsNav.classList.add('active');
+      }
     } else {
-      document.getElementById('scene-threshold-dist').textContent = Math.round(preset.dist * ds) + 'cm';
+      document.getElementById('scene-threshold-dist').textContent = sceneDist + 'cm';
       document.getElementById('scene-threshold-time').textContent = preset.time + '分钟';
       document.getElementById('scene-threshold-blink').textContent = preset.blink + '次/min';
-      appState.thresholds.distance = preset.dist;
-      appState.thresholds.distanceWarn = preset.distWarn;
+      appState.thresholds.distance = sceneDist;
+      appState.thresholds.distanceWarn = sceneDistWarn;
       appState.thresholds.interval = preset.time * 60;
       appState.thresholds.intervalMin = preset.time;
       appState.thresholds.intervalSec = 0;
       appState.thresholds.blink = preset.blink;
       appState.thresholds.blinkWarn = preset.blinkWarn;
-      document.getElementById('slider-distance').value = preset.dist;
-      document.getElementById('slider-distance-val').textContent = preset.dist + 'cm';
+      document.getElementById('slider-distance').value = sceneDist;
+      document.getElementById('slider-distance-val').textContent = sceneDist + 'cm';
       var distWarnEl = document.getElementById('slider-distance-warn');
-      if (distWarnEl) { distWarnEl.value = preset.distWarn; document.getElementById('slider-distance-warn-val').textContent = preset.distWarn + 'cm'; }
+      if (distWarnEl) { distWarnEl.value = sceneDistWarn; document.getElementById('slider-distance-warn-val').textContent = sceneDistWarn + 'cm'; }
       var intMinEl = document.getElementById('setting-interval-min');
       var intSecEl = document.getElementById('setting-interval-sec');
       if (intMinEl) intMinEl.value = preset.time;
@@ -1558,6 +1715,8 @@
       var pw = document.getElementById('slider-posture-warn');
       if (ps) { ps.value = appState.thresholds.posture; document.getElementById('slider-posture-val').textContent = appState.thresholds.posture + '°'; }
       if (pw) { pw.value = appState.thresholds.postureWarn; document.getElementById('slider-posture-warn-val').textContent = appState.thresholds.postureWarn + '°'; }
+      // 预设也要落盘到当前设备那一套，否则刷新后设备 B 的阈值还是旧的
+      persistThresholds();
     }
     dbPut('settings', { key: 'scene', data: appState.scene });
   }
@@ -1668,7 +1827,15 @@
 
   ['slider-distance', 'slider-distance-warn', 'slider-blink', 'slider-blink-warn', 'slider-posture', 'slider-posture-warn', 'slider-ear'].forEach(id => {
     document.getElementById(id).addEventListener('change', async () => {
-      await dbPut('settings', { key:'thresholds', data: appState.thresholds });
+      // 手动拖过阈值就算自定义模式，否则刷新后会被场景预设覆盖回去
+      if (appState.scene !== 'custom') {
+        appState.scene = 'custom';
+        document.querySelectorAll('.scene-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === 'custom'));
+        var scName = document.getElementById('scene-current-name');
+        if (scName && SCENE_PRESETS.custom) scName.textContent = SCENE_PRESETS.custom.name;
+        dbPut('settings', { key: 'scene', data: 'custom' });
+      }
+      persistThresholds();
     });
   });
 
@@ -1690,6 +1857,7 @@
   function cancelSettings() {
     if (!settingsBackup) { showAlert('没有需要恢复的设置', 'info'); return; }
     appState.thresholds = { distance: settingsBackup.distance, distanceWarn: settingsBackup.distanceWarn, intervalMin: settingsBackup.intervalMin, intervalSec: settingsBackup.intervalSec, interval: settingsBackup.interval, blink: settingsBackup.blink, blinkWarn: settingsBackup.blinkWarn, posture: settingsBackup.posture, postureWarn: settingsBackup.postureWarn, ear: settingsBackup.ear, alertDuration: settingsBackup.alertDuration };
+    if (appState.thresholdsByDevice) appState.thresholdsByDevice[deviceKind()] = appState.thresholds;
     appState.alertSound = settingsBackup._alertSound;
     appState.alertPersistDuration = settingsBackup._alertPersistDuration;
     appState.alertDurationDistance = settingsBackup._alertDurationDistance;
@@ -1722,7 +1890,9 @@
 
 
 
+    if (appState.thresholdsByDevice) appState.thresholdsByDevice[deviceKind()] = appState.thresholds;
     await dbPut('settings', { key: 'thresholds', data: appState.thresholds });
+    if (appState.thresholdsByDevice) await dbPut('settings', { key: 'thresholdsByDevice', data: appState.thresholdsByDevice });
     await dbPut('settings', { key: 'alertSound', value: appState.alertSound });
     await dbPut('settings', { key: 'restReminder', value: appState.restReminder });
     await dbPut('settings', { key: 'alertPersistDuration', value: appState.alertPersistDuration });
@@ -1791,6 +1961,14 @@
     const postureWarnVal = document.getElementById('slider-posture-warn-val');
     if (postureWarnSlider) postureWarnSlider.value = appState.thresholds.postureWarn;
     if (postureWarnVal) postureWarnVal.textContent = appState.thresholds.postureWarn + '°';
+
+    // 阈值说明：标明当前是哪台设备的阈值
+    var hintEl = document.getElementById('threshold-device-hint');
+    if (hintEl) {
+      var dk = deviceKind();
+      var dkName = dk === 'phone' ? '手机' : (dk === 'tablet' ? '平板' : '桌面');
+      hintEl.textContent = '当前设备：' + dkName + '。手机 / 平板 / 桌面各存一套阈值，切换设备会用各自那一套';
+    }
 
 
 
@@ -2078,6 +2256,9 @@
         appState.connectedDevices = {};
         appState.user = { nickname:'', role:'student', avatarColor:CONSTANTS.DEFAULT_AVATAR_GRADIENT, firstTime:true, avatarImage:'' };
         appState.thresholds = { distance:45, distanceWarn:55, intervalMin:0, intervalSec:30, interval:30, blink:10, blinkWarn:15, posture:70, postureWarn:80, ear:22 };
+        appState.thresholdsByDevice = null;
+        initThresholdsByDevice();
+        autoConnectSelfDevice();
         appState.permissions = {};
         appState.exportFolderHandle = null;
         renderUserProfile();
@@ -2125,6 +2306,8 @@
         clickHandler = function() {
           appState.selectedMonitorDevice = dev;
           dbPut('settings', { key:'selectedMonitorDevice', value: dev });
+          // 换设备就换它自己的那套阈值
+          applyThresholdsForDevice();
           refreshMonitorDeviceSelector();
         };
       } else {
@@ -2171,6 +2354,8 @@
       if (permRec && permRec.data) { appState.permissions = permRec.data; }
       const thresholdsRec = await dbGet('settings', 'thresholds');
       if (thresholdsRec && thresholdsRec.data) { appState.thresholds = thresholdsRec.data; }
+      const thresholdsByDeviceRec = await dbGet('settings', 'thresholdsByDevice');
+      if (thresholdsByDeviceRec && thresholdsByDeviceRec.data) { appState.thresholdsByDevice = thresholdsByDeviceRec.data; }
       // warn 阈值缺失时按比例推算
       if (!appState.thresholds.distanceWarn) appState.thresholds.distanceWarn = appState.thresholds.distance + 10;
       if (!appState.thresholds.blinkWarn) appState.thresholds.blinkWarn = appState.thresholds.blink + 5;
@@ -2257,6 +2442,10 @@
     if (!IS_MOBILE && !IS_TABLET && appState.devices['laptop']) {
       appState.selectedMonitorDevice = 'laptop';
     }
+    // 手机/平板打开的就是本机摄像头，启动即视为已连接，不用再去设备卡片点一次
+    autoConnectSelfDevice();
+    // 阈值按设备分开：换上上面选定的设备的这一套
+    initThresholdsByDevice();
     showPrivacyNotice();
 
 
@@ -2282,7 +2471,7 @@
 
 
     document.querySelectorAll('.scene-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === appState.scene));
-    applyScenePreset(appState.scene);
+    applyScenePreset(appState.scene, { nav: false });
 
 
 
