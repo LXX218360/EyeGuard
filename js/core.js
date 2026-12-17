@@ -65,86 +65,104 @@
     if (IS_MOBILE) body.classList.add('device-mobile');
     if (IS_TABLET) body.classList.add('device-tablet');
     if (!IS_MOBILE && !IS_TABLET) body.classList.add('device-desktop');
-    // 横竖屏检测：resize / orientationchange / screen.orientation / matchMedia 多路监听，内嵌浏览器里也能及时响应
-    function updateOrientation() {
-      const w = window.innerWidth || document.documentElement.clientWidth || 0;
-      const h = window.innerHeight || document.documentElement.clientHeight || 0;
-      const isLand = w > h && (IS_MOBILE || IS_TABLET);
-      if (isLand) {
-        body.classList.add('landscape');
-        body.classList.remove('portrait');
-      } else {
-        body.classList.remove('landscape');
-        body.classList.add('portrait');
-      }
-      const st = document.getElementById('landscape-status');
-      if (st) {
-        if (!IS_MOBILE && !IS_TABLET) st.textContent = '当前：桌面布局（无需横屏适配）';
-        else st.textContent = isLand ? '当前：已进入横屏布局' : '当前：竖屏布局（横持设备自动切换）';
-      }
-    }
-    updateOrientation();
-    window.addEventListener('resize', updateOrientation);
-    window.addEventListener('orientationchange', function() {
-      updateOrientation();
-      setTimeout(updateOrientation, 120);
-      setTimeout(updateOrientation, 400);
-    });
-    if (window.screen && screen.orientation && screen.orientation.addEventListener) {
-      screen.orientation.addEventListener('change', function() {
-        updateOrientation();
-        setTimeout(updateOrientation, 120);
-      });
-    }
-    if (window.matchMedia) {
-      try {
-        const mq = window.matchMedia('(orientation: landscape)');
-        if (mq.addEventListener) mq.addEventListener('change', updateOrientation);
-        else if (mq.addListener) mq.addListener(updateOrientation);
-      } catch (e) {}
-    }
-    window.addEventListener('pageshow', updateOrientation);
-    document.addEventListener('visibilitychange', function() { if (!document.hidden) updateOrientation(); });
-    document.addEventListener('fullscreenchange', function() {
-      // 退出全屏后横屏锁定失效，开关状态同步还原
-      if (!document.fullscreenElement) {
-        const el = document.getElementById('setting-landscape-toggle');
-        if (el) el.classList.remove('active');
-        const desc = document.getElementById('setting-landscape-desc');
-        if (desc) desc.textContent = '横持手机/平板时自动切换为横屏布局（监测页左视频、右面板）；点右侧开关可尝试锁定横屏';
-        updateOrientation();
-      }
-    });
   })();
 
-  // 横屏模式开关：请求全屏并锁定横屏（浏览器支持 Orientation Lock 时生效，如安卓 Chrome；不支持则给出提示）
+  // 「横屏模式」强制开关（手机/平板生效）：有些浏览器（iOS、App 内嵌浏览器）不会随手机旋转，打开后把整个界面旋转 90° 呈横屏
+  var landscapeModeForced = false;
+
+  // 横竖屏检测 + 横屏模式：resize / orientationchange / screen.orientation / matchMedia 多路监听，内嵌浏览器里也能及时响应
+  function updateOrientation() {
+    const body = document.body;
+    const w = window.innerWidth || document.documentElement.clientWidth || 0;
+    const h = window.innerHeight || document.documentElement.clientHeight || 0;
+    const mobile = IS_MOBILE || IS_TABLET;
+    const physical = w > h && mobile;                 // 设备自然横屏
+    const forced = landscapeModeForced && mobile;     // 打开了「横屏模式」
+    const pseudo = forced && !physical;               // 竖屏视口下强制横屏 → 界面旋转 90°
+    const isLand = physical || forced;
+    if (isLand) {
+      body.classList.add('landscape');
+      body.classList.remove('portrait');
+    } else {
+      body.classList.remove('landscape');
+      body.classList.add('portrait');
+    }
+    body.classList.toggle('pseudo-rot', pseudo);
+    document.documentElement.classList.toggle('pseudo-rot', pseudo);
+    if (pseudo) {
+      // 旋转后的舞台宽高取真实可视尺寸（兼容地址栏伸缩导致 100vh 变化）
+      document.documentElement.style.setProperty('--pl-w', h + 'px');
+      document.documentElement.style.setProperty('--pl-h', w + 'px');
+    } else {
+      document.documentElement.style.removeProperty('--pl-w');
+      document.documentElement.style.removeProperty('--pl-h');
+    }
+    const st = document.getElementById('landscape-status');
+    if (st) {
+      if (!mobile) st.textContent = '当前：桌面布局（无需横屏适配）';
+      else if (pseudo) st.textContent = '当前：横屏模式已开启（界面已旋转 90°，横持设备查看）';
+      else if (physical) st.textContent = '当前：已进入横屏布局';
+      else st.textContent = '当前：竖屏布局（横持设备自动切换，或点顶部「横屏」按钮）';
+    }
+    const btn = document.getElementById('btn-landscape-mode');
+    if (btn) {
+      btn.classList.toggle('active', forced);
+      btn.innerHTML = forced ? '&#x1F504; 竖屏' : '&#x1F504; 横屏';
+    }
+    const sw = document.getElementById('setting-landscape-toggle');
+    if (sw) sw.classList.toggle('active', forced);
+  }
+
+  window.addEventListener('resize', updateOrientation);
+  window.addEventListener('orientationchange', function() {
+    updateOrientation();
+    setTimeout(updateOrientation, 120);
+    setTimeout(updateOrientation, 400);
+  });
+  if (window.screen && screen.orientation && screen.orientation.addEventListener) {
+    screen.orientation.addEventListener('change', function() {
+      updateOrientation();
+      setTimeout(updateOrientation, 120);
+    });
+  }
+  if (window.matchMedia) {
+    try {
+      const mq = window.matchMedia('(orientation: landscape)');
+      if (mq.addEventListener) mq.addEventListener('change', updateOrientation);
+      else if (mq.addListener) mq.addListener(updateOrientation);
+    } catch (e) {}
+  }
+  window.addEventListener('pageshow', updateOrientation);
+  document.addEventListener('visibilitychange', function() { if (!document.hidden) updateOrientation(); });
+  document.addEventListener('fullscreenchange', function() { updateOrientation(); });
+  updateOrientation();
+
+  // 横屏模式按钮：手机/平板一键切换横屏（先尝试全屏+锁定方向；浏览器不支持时把界面旋转 90° 兜底）
   function toggleLandscapeMode() {
-    const el = document.getElementById('setting-landscape-toggle');
-    const desc = document.getElementById('setting-landscape-desc');
-    if (!el) return;
-    if (el.classList.contains('active')) {
-      el.classList.remove('active');
+    if (!IS_MOBILE && !IS_TABLET) {
+      showAlert('横屏模式仅对手机/平板生效，电脑直接缩放浏览器窗口即可', 'info', '&#x1F504;');
+      return;
+    }
+    landscapeModeForced = !landscapeModeForced;
+    try { dbPut('settings', { key: 'landscapeMode', value: landscapeModeForced }); } catch (e) {}
+    if (landscapeModeForced) {
+      (async function() {
+        try {
+          if (window.screen && screen.orientation && typeof screen.orientation.lock === 'function') {
+            const root = document.documentElement;
+            if (!document.fullscreenElement && root.requestFullscreen) { try { await root.requestFullscreen(); } catch (e) {} }
+            if (document.fullscreenElement) await screen.orientation.lock('landscape');
+          }
+        } catch (e) {}
+        updateOrientation();
+      })();
+      showAlert('已开启横屏模式：横持设备查看，再点一次退出', 'info', '&#x1F504;');
+    } else {
       try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
       try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) {}
-      if (desc) desc.textContent = '横持手机/平板时自动切换为横屏布局（监测页左视频、右面板）；点右侧开关可尝试锁定横屏';
-      return;
+      showAlert('已退出横屏模式', 'info', '&#x1F504;');
     }
-    if (!(window.screen && screen.orientation && typeof screen.orientation.lock === 'function')) {
-      showAlert('当前浏览器不支持自动锁定横屏：请打开系统“自动旋转”，横持手机/平板后界面会自动切到横屏布局', 'info', '&#x1F504;');
-      return;
-    }
-    (async function() {
-      try {
-        const root = document.documentElement;
-        if (!document.fullscreenElement && root.requestFullscreen) { await root.requestFullscreen(); }
-        await screen.orientation.lock('landscape');
-        el.classList.add('active');
-        if (desc) desc.textContent = '已请求锁定横屏（退出全屏后自动恢复自动旋转）';
-      } catch (e) {
-        el.classList.remove('active');
-        showAlert('横屏锁定失败：请打开系统“自动旋转”，横持手机/平板后界面会自动切到横屏布局', 'info', '&#x1F504;');
-      }
-    })();
+    updateOrientation();
   }
 
 
@@ -2512,6 +2530,10 @@
       // 恢复指定的摄像头设备
       const camDevRec = await dbGet('settings', 'cameraDeviceId');
       if (camDevRec && camDevRec.value) appState.cameraDeviceId = camDevRec.value;
+      // 恢复「横屏模式」开关
+      const landscapeModeRec = await dbGet('settings', 'landscapeMode');
+      if (landscapeModeRec && landscapeModeRec.value) landscapeModeForced = true;
+      updateOrientation();
       // 恢复授权状态
       const proRec = await dbGet('settings', 'proLicense');
       if (proRec && proRec.value) {
