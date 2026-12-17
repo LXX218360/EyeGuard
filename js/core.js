@@ -919,13 +919,13 @@
   }
 
 
-  // 距离快速校准：只做近点单点（默认 30cm，可自定义），想更准再点「补加远点」做两点拟合
+  // 距离快速校准：只做近点单点（默认 40cm，可自定义），想更准再点「补加远点」做两点拟合
   async function calibrateDistance() {
     try {
     if (!appState.monitorActive) { showAlert('请先启动摄像头监测', 'warn', '&#x26A0;'); return; }
     var nearEl = document.getElementById('cal-dist-near');
-    var near = nearEl ? parseFloat(nearEl.value) : 30;
-    if (!(near >= 15 && near <= 60)) { near = 30; if (nearEl) nearEl.value = 30; }
+    var near = nearEl ? parseFloat(nearEl.value) : 40;
+    if (!(near >= 15 && near <= 60)) { near = 40; if (nearEl) nearEl.value = 40; }
     near = Math.round(near);
     window._calibrating = true;
     setCalStatus('dist', 'active', '采集中...');

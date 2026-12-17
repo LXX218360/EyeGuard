@@ -714,11 +714,11 @@
             <div class="calibration-item">
               <div class="calibration-item-label">面部距离校准</div>
               <div class="calibration-item-value" id="cal-dist">未校准</div>
-              <div class="calibration-item-status pending" id="cal-dist-status">待校准（先做 30cm 快速校准）</div>
+              <div class="calibration-item-status pending" id="cal-dist-status">待校准（先做 40cm 快速校准）</div>
               <details class="cal-advanced">
                 <summary>自定义校准距离（一般不用改）</summary>
                 <div class="cal-points-row">
-                  <label class="cal-point-field">近点 <input type="number" id="cal-dist-near" min="15" max="60" step="1" inputmode="numeric" value="30"> cm</label>
+                  <label class="cal-point-field">近点 <input type="number" id="cal-dist-near" min="15" max="60" step="1" inputmode="numeric" value="40"> cm</label>
                   <label class="cal-point-field">远点 <input type="number" id="cal-dist-far" min="30" max="120" step="1" inputmode="numeric" value="60"> cm</label>
                 </div>
               </details>
@@ -748,7 +748,7 @@
           <details class="measure-note">
             <summary>测量原理与误差说明</summary>
             <div class="measure-note-body">
-              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差。点「快速校准」坐到约 30cm 处停 3 秒即完成；想更准，再点「补加远点」退到约 60cm 停 3 秒，程序拿两个点加设备起始参考点一起拟合。近点、远点的距离都可以在「自定义校准距离」里改。</p>
+              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差。点「快速校准」坐到约 40cm 处停 3 秒即完成；想更准，再点「补加远点」退到约 60cm 停 3 秒，程序拿两个点加设备起始参考点一起拟合。近点、远点的距离都可以在「自定义校准距离」里改。</p>
               <p>眨眼：按眼部关键点的开合比例计算，戴眼镜、逆光或侧脸时会偏差，可以用 EAR 校准补偿。</p>
               <p>坐姿：按头部倾角估算，反映低头和偏头，测不到驼背。</p>
               <p>这些数值用于习惯提醒，不能代替视力检查，也不构成诊断依据。</p>
