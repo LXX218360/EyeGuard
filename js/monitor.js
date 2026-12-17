@@ -849,15 +849,18 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             mediapipeDetected = true;
             window._faceLostFrames = 0;  // 人脸重新出现，计数清零
             const landmarks = results.faceLandmarks[0]; // 468个归一化关键点 {x, y, z}
-            // 旋转屏幕自适应：横屏（宽>高）时画面宽高互换，先把关键点换算回竖屏基准坐标，距离和坐姿才不会跟着跳
-            const refScale = getRefNormScale(w, h);
-            const refLandmarks = (refScale.sx === 1 && refScale.sy === 1) ? landmarks
-              : landmarks.map(function(p) { return { x: p.x * refScale.sx, y: p.y * refScale.sy, z: p.z }; });
+            // 旋转屏幕自适应（手机/平板）：把关键点统一成“短边=1 的正立坐标”——
+            // 横竖屏宽高互换不影响读数；就算内置浏览器转横屏后画面内容没跟着转（脸在帧里横着）也先转回正立。
+            // 桌面端 uio 为 null，后续仍走原公式，数值零变化。
+            const uio = (typeof getUprightIsoLandmarks === 'function') ? getUprightIsoLandmarks(landmarks, w, h) : null;
+            const uprightLm = uio ? uio.points : null;
+            window._lastUioRotDeg = uio ? uio.rotDeg : null;
 
 
             // 原始 EAR，偶尔算出 NaN，下一行兜个值
             // 画幅折算：竖屏 720×960 的 EAR 只有 640×480 的 0.56 倍，先折回 4:3 横屏基准再和阈值比
-            const earValueRaw = calculateEAR(landmarks, (4 / 3) * (h / w));
+            // 手机/平板已统一成正立各向同性坐标，直接按同一把尺算，再乘 4/3 折回原基准口径（与旧竖屏读数一致）
+            const earValueRaw = uprightLm ? calculateEAR(uprightLm, 4 / 3) : calculateEAR(landmarks, (4 / 3) * (h / w));
             const earValue = (isNaN(earValueRaw) || !isFinite(earValueRaw)) ? 0.25 : earValueRaw;
             currentEARValue = earValue;
             window.currentRawEAR = earValue;
@@ -907,8 +910,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
 
             // 距离估算
-            // 点234=左脸颊，点454=右脸颊，宽度归一化值乘以视频宽度
-            const faceWidthNorm = Math.abs(refLandmarks[454].x - refLandmarks[234].x);
+            // 点234=左脸颊，点454=右脸颊
             // 手机平板前置FOV更广，同距离下占比偏小，要修正
             // 优先使用实际摄像头焦距推算FOV，否则使用设备类型默认值
             var deviceFOVCorrection = 1.0;
@@ -925,13 +927,24 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             } else if (devKind === 'tablet') {
               deviceFOVCorrection = 1.25; // 平板前置修正
             }
-            // 头部侧倾时脸宽投影按 cos(roll) 缩短，除以该系数还原正对宽度
-            // 超过60°后 cos 低于0.5，除数过小会使读数明显放大，因此下限取0.5
-            // 侧头看副屏的场景常见，不设下限距离告警会失效
-            var rollAngle = Math.atan2(refLandmarks[263].y - refLandmarks[33].y, refLandmarks[263].x - refLandmarks[33].x);
-            var rollCompensation = Math.abs(Math.cos(rollAngle));
-            if (rollCompensation < 0.5) rollCompensation = 0.5;
-            var correctedFaceWidthNorm = faceWidthNorm * deviceFOVCorrection / rollCompensation;
+            var correctedFaceWidthNorm;
+            if (uprightLm) {
+              // 手机/平板：脸宽取各向同性坐标里的二维长度 —— 屏幕怎么转、头怎么歪，这个长度都不变。
+              // 不再用 |Δx|/cos(roll)：画面里脸横着时 Δx 趋近 0，距离会被算到上限（一两百厘米）
+              var fdx = uprightLm[454].x - uprightLm[234].x;
+              var fdy = uprightLm[454].y - uprightLm[234].y;
+              var faceWidthNorm = Math.sqrt(fdx * fdx + fdy * fdy);
+              correctedFaceWidthNorm = faceWidthNorm * deviceFOVCorrection;
+            } else {
+              // 电脑端：原口径不动
+              // 头部侧倾时脸宽投影按 cos(roll) 缩短，除以该系数还原正对宽度
+              // 超过60°后 cos 低于0.5，除数过小会使读数明显放大，因此下限取0.5
+              var faceWidthNormD = Math.abs(landmarks[454].x - landmarks[234].x);
+              var rollAngle = Math.atan2(landmarks[263].y - landmarks[33].y, landmarks[263].x - landmarks[33].x);
+              var rollCompensation = Math.abs(Math.cos(rollAngle));
+              if (rollCompensation < 0.5) rollCompensation = 0.5;
+              correctedFaceWidthNorm = faceWidthNormD * deviceFOVCorrection / rollCompensation;
+            }
             const faceWidthPx = correctedFaceWidthNorm * w;
             window.currentSkinRatio = correctedFaceWidthNorm;
 
@@ -966,7 +979,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             // 坐姿：传入帧尺寸做旋转自适应，传入重力感应倾斜角把画面角度换算回重力方向
             const deviceTiltRoll = (typeof getDeviceTiltRollDeg === 'function') ? getDeviceTiltRollDeg() : 0;
             const posture = getHeadPosture(landmarks, { w: w, h: h }, deviceTiltRoll);
-            window.currentNormalizedY = refLandmarks[1].y;
+            window.currentNormalizedY = uprightLm ? uprightLm[1].y : landmarks[1].y;
             let clampedPosture = Math.min(120, Math.max(10, posture.score));
             window.currentRawPostureScore = clampedPosture;
 

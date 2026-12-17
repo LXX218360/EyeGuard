@@ -358,10 +358,55 @@ let monitorStream = null;
   // 距离（脸宽占比）和坐姿（鼻尖纵向偏移、水平偏移）都会跟着跳。
   // 这里按画面尺寸算换算系数：x 除以短边、y 除以长边，旋转前后同一个像素点映射到同一个值；
   // 电脑不会旋转，系数恒为 1，数值与之前完全一致。
+  // （仅像素降级路径还在用；模型路径已改用下面的 getUprightIsoLandmarks）
   function getRefNormScale(w, h) {
     var mobile = (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) || (typeof IS_TABLET !== 'undefined' && IS_TABLET);
     if (!mobile || !(w > 0) || !(h > 0)) return { sx: 1, sy: 1 };
     return { sx: w / Math.min(w, h), sy: h / Math.max(w, h) };
+  }
+
+  // 旋转无关的关键点归整（手机/平板）：
+  //   1) x、y 都按“短边=1”换算（各向同性），横竖屏宽高互换不再改变同一张脸的读数；
+  //   2) 有些手机内置浏览器转横屏后，视频画面的内容并不跟着转——脸在帧里是横着的（转了 90° 的整数倍），
+  //      这时按 x 差算脸宽会缩到几乎为 0，距离就会飙到一两百厘米。
+  //      这里用两眼连线判断画面里人脸是否横着，是的话把坐标反向转回正立再往下算。
+  // 桌面端不适用，返回 null（继续走原公式，数值零变化）；
+  // 返回 { points, rotDeg }：points 为 478 个“正立 + 短边=1”的坐标，rotDeg 为本次转回的角度。
+  function getUprightIsoLandmarks(landmarks, w, h) {
+    var mobile = (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) || (typeof IS_TABLET !== 'undefined' && IS_TABLET);
+    if (!mobile || !(w > 0) || !(h > 0) || !landmarks || landmarks.length < 468) return null;
+    var shortSide = Math.min(w, h);
+    var kx = w / shortSide, ky = h / shortSide;
+    var n = landmarks.length;
+    var pts = new Array(n);
+    var i;
+    for (i = 0; i < n; i++) {
+      var p = landmarks[i];
+      pts[i] = { x: p.x * kx, y: p.y * ky, z: p.z };
+    }
+    // 画面里人脸朝向：两眼连线角度（y 向下，顺时针为正），取最近的 90° 整数倍反向转回正立
+    var ex = pts[263].x - pts[33].x, ey = pts[263].y - pts[33].y;
+    var phi = Math.atan2(ey, ex) * 180 / Math.PI;
+    var k = Math.round(phi / 90);
+    if (k === 2 || k === -2) k = 2; else if (k < 0) k += 4; // 0/1/2/3 对应 0°/90°/180°/270°
+    var rotDeg = 0;
+    if (k !== 0) {
+      var theta = -(k * 90);
+      var rad = theta * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+      var tmp = new Array(n);
+      for (i = 0; i < n; i++) {
+        var q = pts[i];
+        tmp[i] = { x: q.x * c - q.y * s, y: q.x * s + q.y * c, z: q.z };
+      }
+      // 校验：转完后鼻尖、下巴应在眼睛下方，额头在上方；
+      // 不满足说明只是歪头超过 45° 而不是画面横置，放弃转动，保持原坐标
+      var eyeY = (tmp[33].y + tmp[263].y) / 2;
+      if (tmp[1].y > eyeY && tmp[152].y > eyeY && tmp[10].y < eyeY) {
+        pts = tmp;
+        rotDeg = theta;
+      }
+    }
+    return { points: pts, rotDeg: rotDeg };
   }
 
   // 从关键点计算头部姿态角度
@@ -371,12 +416,12 @@ let monitorStream = null;
       var w = frame && frame.w, h = frame && frame.h;
       var mobile = (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) || (typeof IS_TABLET !== 'undefined' && IS_TABLET);
       var useIso = mobile && w > 0 && h > 0;
-      // 手机/平板：把坐标换算成短边=1 的各向同性坐标（x、y 同一把尺），横竖屏互换后结果不变
-      var kx = 1, ky = 1;
-      if (useIso) { var shortSide = Math.min(w, h); kx = w / shortSide; ky = h / shortSide; }
+      // 手机/平板：转成短边=1 的各向同性坐标；画面里人脸横着（帧内容没随屏幕转）时先转回正立
+      var uio = useIso ? getUprightIsoLandmarks(landmarks, w, h) : null;
       function pt(i) {
+        if (uio) return { x: uio.points[i].x, y: uio.points[i].y };
         var p = landmarks[i];
-        return useIso ? { x: p.x * kx, y: p.y * ky } : { x: p.x, y: p.y };
+        return { x: p.x, y: p.y };
       }
       // 用眼睛中点和鼻尖的高低差估 pitch
       const noseTip = pt(1);

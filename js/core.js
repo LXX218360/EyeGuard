@@ -131,14 +131,13 @@
   }
   window.requestDeviceOrientationAccess = requestDeviceOrientationAccess;
 
-  // 给算法用的设备倾斜角：只在竖屏取景（旋转角 0/180）时返回；
-  // 横屏取景时摄像头画面已经随系统转正，不再叠加设备倾斜角
+  // 给算法用的设备倾斜角：屏幕坐标系相对重力的倾斜角（竖屏、横屏都适用）
+  // 横屏时 rollDeg≈±90，减去 screenAngle（90/270）后：端平是 0，歪 20° 就是 ±20
   function getDeviceTiltRollDeg() {
     var s = deviceTilt;
     if (!s.hasSensor) return 0;
     if (Date.now() - s.ts > 3000) return 0;   // 传感器数据过期（桌面或权限未授予）按 0 处理
     var sa = s.screenAngle || 0;
-    if (sa !== 0 && sa !== 180) return 0;
     var r = s.rollDeg - sa;
     r = ((r + 540) % 360) - 180;
     if (!isFinite(r) || Math.abs(r) > 75) return 0;
