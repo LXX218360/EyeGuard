@@ -2957,37 +2957,3 @@
     body.device-tablet.landscape .monitor-grid { grid-template-columns: 1.2fr 0.8fr !important; }
     body.device-tablet.landscape .monitor-metrics { grid-template-columns: 1fr 1fr !important; }
     body.device-tablet.landscape .monitor-video { height: clamp(260px, 52vh, 420px) !important; }
-
-    /* ===== 横屏模式（强制按钮触发）：竖屏视口下把整个界面旋转 90° 铺满屏幕 ===== */
-    html.pseudo-rot { width: 100vw !important; height: 100vh !important; overflow: hidden !important; }
-    body.pseudo-rot {
-      position: fixed !important;
-      top: 0 !important; left: 0 !important;
-      width: var(--pl-w, 100vh) !important;
-      height: var(--pl-h, 100vw) !important;
-      max-width: none !important;
-      min-height: 0 !important;
-      margin: 0 !important;
-      transform-origin: 0 0 !important;
-      transform: rotate(90deg) translateY(-100%) !important;
-      overflow-y: auto !important;
-      overflow-x: hidden !important;
-      -webkit-overflow-scrolling: touch;
-    }
-    /* 伪横屏下 100vw 只有竖屏宽度，把依赖 vw 的宽度约束全部放宽到旋转后的舞台宽度 */
-    html.pseudo-rot { max-width: none !important; }
-    body.device-mobile.pseudo-rot .main-content { max-width: none !important; width: 100% !important; }
-    body.device-tablet.pseudo-rot .main-content { margin-left: 260px !important; width: calc(var(--pl-w, 100vh) - 260px) !important; max-width: calc(var(--pl-w, 100vh) - 260px) !important; }
-    body.device-tablet.pseudo-rot .sidebar { width: 260px !important; min-width: 260px !important; max-width: 260px !important; }
-    body.pseudo-rot .content { max-width: none !important; }
-    html.pseudo-rot #user-edit-panel { max-width: var(--pl-w, 100vh) !important; width: 100% !important; }
-    /* 伪横屏沿用真实横屏的宽松布局：隐藏移动顶栏、卡片两列 */
-    body.device-mobile.pseudo-rot .mobile-header { display: none !important; }
-    body.device-mobile.pseudo-rot .device-status-grid,
-    body.device-mobile.pseudo-rot .stats-grid,
-    body.device-mobile.pseudo-rot .chart-grid { grid-template-columns: repeat(2, 1fr) !important; }
-    /* 伪横屏里 1vw ≈ 真实横屏的 1vh，修正依赖 vh 的尺寸 */
-    body.device-mobile.pseudo-rot #page-monitor .monitor-video { height: clamp(150px, 52vw, 300px) !important; }
-    body.device-tablet.pseudo-rot .monitor-sidebar { max-height: calc(100vw - 160px) !important; }
-    body.device-tablet.pseudo-rot .monitor-video { height: clamp(260px, 52vw, 420px) !important; }
-    .header-btn.active { background: linear-gradient(135deg, #059669, #2563eb) !important; color: #fff !important; border-color: transparent !important; }

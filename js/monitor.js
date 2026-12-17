@@ -229,6 +229,8 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
   async function startMonitoring() {
     // 防止重复调用
     if (appState.monitorActive) { showAlert('监测已在运行中', 'warn', '&#x26A0;'); return; }
+    // 在用户点击的手势里申请设备倾斜感应权限（iOS 13+ 需要），用于把画面角度换算回重力方向
+    if (typeof window.requestDeviceOrientationAccess === 'function') { try { window.requestDeviceOrientationAccess(); } catch (e) {} }
     await syncCameraPermission();
     // 用户在设置里关掉摄像头时，弹窗提示重新开启
     if (appState.permissions.camera === 'denied') {
@@ -847,6 +849,10 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             mediapipeDetected = true;
             window._faceLostFrames = 0;  // 人脸重新出现，计数清零
             const landmarks = results.faceLandmarks[0]; // 468个归一化关键点 {x, y, z}
+            // 旋转屏幕自适应：横屏（宽>高）时画面宽高互换，先把关键点换算回竖屏基准坐标，距离和坐姿才不会跟着跳
+            const refScale = getRefNormScale(w, h);
+            const refLandmarks = (refScale.sx === 1 && refScale.sy === 1) ? landmarks
+              : landmarks.map(function(p) { return { x: p.x * refScale.sx, y: p.y * refScale.sy, z: p.z }; });
 
 
             // 原始 EAR，偶尔算出 NaN，下一行兜个值
@@ -902,7 +908,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
             // 距离估算
             // 点234=左脸颊，点454=右脸颊，宽度归一化值乘以视频宽度
-            const faceWidthNorm = Math.abs(landmarks[454].x - landmarks[234].x);
+            const faceWidthNorm = Math.abs(refLandmarks[454].x - refLandmarks[234].x);
             // 手机平板前置FOV更广，同距离下占比偏小，要修正
             // 优先使用实际摄像头焦距推算FOV，否则使用设备类型默认值
             var deviceFOVCorrection = 1.0;
@@ -922,7 +928,7 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
             // 头部侧倾时脸宽投影按 cos(roll) 缩短，除以该系数还原正对宽度
             // 超过60°后 cos 低于0.5，除数过小会使读数明显放大，因此下限取0.5
             // 侧头看副屏的场景常见，不设下限距离告警会失效
-            var rollAngle = Math.atan2(landmarks[263].y - landmarks[33].y, landmarks[263].x - landmarks[33].x);
+            var rollAngle = Math.atan2(refLandmarks[263].y - refLandmarks[33].y, refLandmarks[263].x - refLandmarks[33].x);
             var rollCompensation = Math.abs(Math.cos(rollAngle));
             if (rollCompensation < 0.5) rollCompensation = 0.5;
             var correctedFaceWidthNorm = faceWidthNorm * deviceFOVCorrection / rollCompensation;
@@ -957,9 +963,10 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
 
 
-            // 坐姿
-            const posture = getHeadPosture(landmarks);
-            window.currentNormalizedY = landmarks[1].y;
+            // 坐姿：传入帧尺寸做旋转自适应，传入重力感应倾斜角把画面角度换算回重力方向
+            const deviceTiltRoll = (typeof getDeviceTiltRollDeg === 'function') ? getDeviceTiltRollDeg() : 0;
+            const posture = getHeadPosture(landmarks, { w: w, h: h }, deviceTiltRoll);
+            window.currentNormalizedY = refLandmarks[1].y;
             let clampedPosture = Math.min(120, Math.max(10, posture.score));
             window.currentRawPostureScore = clampedPosture;
 
@@ -1255,12 +1262,13 @@ var btnStartMonitor = document.getElementById('btn-start-monitor');
 
 
 
-          // 坐姿
+          // 坐姿（同样换算回竖屏基准，横屏时不跳变）
           const skinCenterY = skinTopSum / skinPixelCount;
           const skinCenterX = skinLeftSum / skinPixelCount;
-          const normalizedY = skinCenterY / h;
+          const fbNorm = getRefNormScale(w, h);
+          const normalizedY = (skinCenterY / h) * fbNorm.sy;
           window.currentNormalizedY = normalizedY;
-          const horizontalOffset = Math.abs(skinCenterX / w - 0.5);
+          const horizontalOffset = Math.abs((skinCenterX / w) * fbNorm.sx - 0.5);
           // 先计算原始值（固定基准0.35，未应用校准系数）供校准采集使用
           const rawPostureAngle = Math.round(90 - (normalizedY - 0.35) * 100 - horizontalOffset * 30);
           const rawClampedPosture = Math.min(120, Math.max(10, rawPostureAngle));

@@ -352,35 +352,66 @@ let monitorStream = null;
   }
 
 
-  // 从关键点计算头部姿态角度
-  function getHeadPosture(landmarks) {
-    try {
-      // 用眼睛中点和鼻尖的高低差估 pitch
-      const noseTip = landmarks[1];
-      const leftEye = landmarks[33];
-      const rightEye = landmarks[263];
-      const eyeMidY = (leftEye.y + rightEye.y) / 2;
-      const eyeMidX = (leftEye.x + rightEye.x) / 2;
+  // 设备旋转自适应（坐标换算回竖屏基准）：
+  // 手机/平板横竖屏切换时摄像头画面宽高互换（如竖屏 720×960 ↔ 横屏 960×720），
+  // 而关键点 x 按画面宽、y 按画面高归一化：同一张脸旋转屏幕后 x 变 1.33 倍、y 变 0.75 倍，
+  // 距离（脸宽占比）和坐姿（鼻尖纵向偏移、水平偏移）都会跟着跳。
+  // 这里按画面尺寸算换算系数：x 除以短边、y 除以长边，旋转前后同一个像素点映射到同一个值；
+  // 电脑不会旋转，系数恒为 1，数值与之前完全一致。
+  function getRefNormScale(w, h) {
+    var mobile = (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) || (typeof IS_TABLET !== 'undefined' && IS_TABLET);
+    if (!mobile || !(w > 0) || !(h > 0)) return { sx: 1, sy: 1 };
+    return { sx: w / Math.min(w, h), sy: h / Math.max(w, h) };
+  }
 
+  // 从关键点计算头部姿态角度
+  // frame: { w, h } 当前视频帧真实像素尺寸（用于横竖屏换算）；deviceRollDeg: 设备绕视线方向的倾斜角（重力感应）
+  function getHeadPosture(landmarks, frame, deviceRollDeg) {
+    try {
+      var w = frame && frame.w, h = frame && frame.h;
+      var mobile = (typeof IS_MOBILE !== 'undefined' && IS_MOBILE) || (typeof IS_TABLET !== 'undefined' && IS_TABLET);
+      var useIso = mobile && w > 0 && h > 0;
+      // 手机/平板：把坐标换算成短边=1 的各向同性坐标（x、y 同一把尺），横竖屏互换后结果不变
+      var kx = 1, ky = 1;
+      if (useIso) { var shortSide = Math.min(w, h); kx = w / shortSide; ky = h / shortSide; }
+      function pt(i) {
+        var p = landmarks[i];
+        return useIso ? { x: p.x * kx, y: p.y * ky } : { x: p.x, y: p.y };
+      }
+      // 用眼睛中点和鼻尖的高低差估 pitch
+      const noseTip = pt(1);
+      const leftEye = pt(33);
+      const rightEye = pt(263);
+      var eyeMidY = (leftEye.y + rightEye.y) / 2;
+      var eyeMidX = (leftEye.x + rightEye.x) / 2;
+      var edx = rightEye.x - leftEye.x, edy = rightEye.y - leftEye.y;
+      var ndx = noseTip.x - eyeMidX, ndy = noseTip.y - eyeMidY;
+
+      // 设备倾斜校正：用重力感应算出的屏幕倾斜角，把画面坐标转回重力方向
+      // 这样手机歪着拿/斜放时，衡量的是人头相对重力的歪斜，而不是相对手机边框的歪斜
+      if (useIso && typeof deviceRollDeg === 'number' && isFinite(deviceRollDeg) && Math.abs(deviceRollDeg) > 1.5) {
+        var rad = deviceRollDeg * Math.PI / 180;
+        var cosR = Math.cos(rad), sinR = Math.sin(rad);
+        var edx2 = edx * cosR - edy * sinR, edy2 = edx * sinR + edy * cosR;
+        var ndx2 = ndx * cosR - ndy * sinR, ndy2 = ndx * sinR + ndy * cosR;
+        edx = edx2; edy = edy2; ndx = ndx2; ndy = ndy2;
+      }
 
       // roll 取两眼连线与水平线的夹角
-      const eyeAngle = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x) * 180 / Math.PI;
-
-
+      const eyeAngle = Math.atan2(edy, edx) * 180 / Math.PI;
 
       // pitch 取鼻尖相对眼睛中线的垂直偏移
-      // 坐直时鼻尖约在眼下 6% 画面高度，减掉该基准得到低头量
-      // 300 是偏移折算成角度的系数，取得偏大，低头扣分更明显
-      const noseOffset = noseTip.y - eyeMidY;
-      const pitchDeg = Math.round(90 - (noseOffset - 0.06) * 300);
+      // 电脑：坐直时鼻尖约在眼下 6% 画面高度，减掉该基准得到低头量，300 是偏移折算成角度的系数（偏大，低头扣分更明显）
+      // 手机/平板：坐标系按短边归一化，3:4 竖屏下 0.08（短边单位）对应原来的 0.06（画面高归一化），斜率 225 等价于原来的 300
+      var pitchBase = useIso ? 0.08 : 0.06;
+      var pitchSlope = useIso ? 225 : 300;
+      const noseOffset = ndy;
+      const pitchDeg = Math.round(90 - (noseOffset - pitchBase) * pitchSlope);
 
-
-
-      // yaw 取鼻尖相对两眼中点的水平偏移，带正负号
-      const yawOffset = noseTip.x - eyeMidX;
+      // yaw 取鼻尖相对两眼中点的水平偏移，带正负号（手机在短边坐标系里，斜率 300 与竖屏原来的口径一致）
+      const yawOffset = ndx;
       // 左右倾斜角，数值越大越偏
       const yawDeg = Math.round(Math.abs(yawOffset) * 300);
-
 
       // 坐直时 pitch 约为 90
       let pitchRawScore = Math.round(pitchDeg - Math.abs(eyeAngle) * 0.2);
@@ -401,10 +432,8 @@ let monitorStream = null;
       if (isNaN(pitchScore) || !isFinite(pitchScore)) pitchScore = 85;
       pitchScore = Math.min(120, Math.max(10, pitchScore));
 
-
       // yaw 越小越正，15 度以内算正常
       let yawScore = Math.max(20, Math.round(100 - yawDeg * 3));
-
 
       return { pitch: pitchDeg || 0, roll: eyeAngle || 0, yaw: yawOffset || 0, yawDeg: yawDeg || 0, pitchScore: pitchScore, yawScore: yawScore, score: Math.min(pitchScore, yawScore) };
     } catch(e) {
