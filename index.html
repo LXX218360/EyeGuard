@@ -1,0 +1,1312 @@
+<!DOCTYPE html>
+<!-- 用眼健康实时监测系统 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#1e1c18">
+  <title>用眼健康实时监测系统 - 桌面用眼健康智能提醒终端</title>
+  <style>
+    /* 直接找系统里现成的字体，不挂外网字体服务 */
+    @font-face { font-family: 'Noto Sans SC'; src: local('Noto Sans SC'), local('Microsoft YaHei'), local('PingFang SC'); font-display: swap; }
+    @font-face { font-family: 'Noto Serif SC'; src: local('Noto Serif SC'), local('SimSun'), local('STSong'); font-display: swap; }
+  </style>
+  <!-- AI 人脸模型随包放本地，进监测页时载入 -->
+  <script>
+    window._mediapipeLoading = false;
+    window._mediapipeReady = false;
+    window._mediapipePromise = null;
+    window.FaceLandmarker = null;
+    window.FilesetResolver = null;
+
+
+
+    // 经典 script 标签在 file:// 下可用，模块 import 下可用
+    function _loadScriptClassic(src) {
+      return new Promise(function(resolve, reject) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.onload = function() { resolve(true); };
+        s.onerror = function() { reject(new Error('脚本载入失败: ' + src)); };
+        document.head.appendChild(s);
+      });
+    }
+
+
+    // 核心库体积小，模型和 WASM 由 vision.js 里的 initFaceLandmarker 带进度读取
+    function loadMediaPipe() {
+      if (window._mediapipeReady) return Promise.resolve(true);
+      if (window._mediapipePromise) return window._mediapipePromise;
+      window._mediapipeLoading = true;
+      window._updateAILoadingProgress && window._updateAILoadingProgress(4, '载入AI核心库 (134 KB)...');
+      var isFileProto = location.protocol === 'file:';
+      // file:// 用经典脚本加离线数据包，http(s) 走模块
+      var ready = isFileProto
+        ? _loadScriptClassic('libs/mediapipe/vision_bundle_classic.js')
+            .then(function() {
+              window.FaceLandmarker = window.VisionBundle.FaceLandmarker;
+              window.FilesetResolver = window.VisionBundle.FilesetResolver;
+              window._updateAILoadingProgress && window._updateAILoadingProgress(6, '载入模型数据包 (约 20 MB)...');
+              return _loadScriptClassic('face-model.pack.js')
+                .then(function() { return _loadScriptClassic('libs/mediapipe/file-loader-pack.js'); })
+                .then(function() { return _loadScriptClassic('libs/mediapipe/file-pack.js'); });
+            })
+        : import('./libs/mediapipe/vision_bundle.js').then(function(mod) {
+            window.FaceLandmarker = mod.FaceLandmarker;
+            window.FilesetResolver = mod.FilesetResolver;
+            return true;
+          });
+      window._mediapipePromise = ready.then(function() {
+        window._mediapipeReady = true;
+        window._mediapipeLoading = false;
+        console.log('AI 核心库已载入');
+        return true;
+      }).catch(function(err) {
+        window._mediapipeLoading = false;
+        window._mediapipePromise = null;
+        console.warn('AI 核心库载入失败：' + (err && err.message ? err.message : err));
+        window._updateAILoadingProgress && window._updateAILoadingProgress(0, 'AI核心库载入失败');
+        throw err;
+      });
+      return window._mediapipePromise;
+    }
+  </script>
+  <script src="libs/echarts.min.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- 加载界面 -->
+<div id="loading-screen" class="loading-screen">
+  <div class="loading-content">
+    <div class="loading-logo">&#x1F441;&#xFE0F;</div>
+    <div class="loading-title">用眼健康</div>
+    <div class="loading-subtitle">正在初始化界面...</div>
+    <div class="loading-progress-bar">
+      <div class="loading-progress-track">
+        <div class="loading-progress-fill" id="loading-progress-fill" style="width:0%"></div>
+      </div>
+    </div>
+    <div class="loading-progress-text" id="loading-progress-text">准备中...</div>
+    <div class="loading-hint">界面就绪后即可使用，AI模型在进入「实时监测」时载入</div>
+  </div>
+</div>
+<!-- JS 异常时 10 秒后自动隐藏 -->
+<script>
+(function() {
+  var t = setTimeout(function() {
+    var ls = document.getElementById('loading-screen');
+    if (ls) { ls.classList.add('hidden'); console.log('[保险] 加载界面超时自动隐藏'); }
+  }, 10000);
+  window._cancelLoadingAutoHide = function() { clearTimeout(t); };
+})();
+</script>
+<!-- 免费版不加载联网签名与授权脚本 -->
+
+
+  <!-- 移动端顶栏 -->
+  <div class="mobile-header" id="mobile-header">
+    <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="菜单">&#x2630;</button>
+    <div class="mobile-title">用眼健康</div>
+    <button class="mobile-refresh-btn" id="mobile-refresh-btn" aria-label="刷新页面">&#x21BB;</button>
+    <div class="mobile-status" id="mobile-status-dot"></div>
+  </div>
+
+
+  <!-- 确认弹窗 -->
+  <div class="modal-overlay" id="modal-overlay">
+    <div class="modal-box">
+      <div class="modal-title" id="modal-title">确认操作</div>
+      <div class="modal-desc" id="modal-desc">确定要执行此操作吗？</div>
+      <div class="modal-actions">
+        <button class="modal-btn modal-btn-cancel" id="modal-cancel">取消</button>
+        <button class="modal-btn modal-btn-confirm" id="modal-confirm">确认</button>
+      </div>
+    </div>
+  </div>
+
+
+
+  <!-- 首次引导 -->
+  <div class="welcome-overlay" id="welcome-overlay">
+    <div class="welcome-card">
+      <div class="welcome-icon">&#x1F441;</div>
+      <div class="welcome-title">欢迎使用用眼健康实时监测系统</div>
+      <div class="welcome-desc">
+        智能用眼健康监测终端，守护您的视力健康。<br>
+        请先完成基础设置，开始您的护眼之旅。
+      </div>
+      <div class="welcome-form">
+        <div class="form-group">
+          <label class="form-label">您的昵称</label>
+          <input type="text" class="form-input" id="welcome-nickname" placeholder="请输入昵称" value="">
+        </div>
+        <div class="form-group">
+          <label class="form-label">您的角色</label>
+          <div class="role-selector" id="welcome-role-selector">
+            <button class="role-btn active" data-role="student">学生</button>
+            <button class="role-btn" data-role="office">上班族</button>
+            <button class="role-btn" data-role="parent">家长</button>
+            <button class="role-btn" data-role="other">其他</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">头像颜色</label>
+          <div class="color-picker-grid" id="welcome-color-picker">
+            <div class="color-option selected" data-color="linear-gradient(135deg,#c8874d,#5a8f6a)" style="background:linear-gradient(135deg,#c8874d,#5a8f6a)"></div>
+            <div class="color-option" data-color="linear-gradient(135deg,#6366f1,#8b5cf6)" style="background:linear-gradient(135deg,#6366f1,#8b5cf6)"></div>
+            <div class="color-option" data-color="linear-gradient(135deg,#ec4899,#f43f5e)" style="background:linear-gradient(135deg,#ec4899,#f43f5e)"></div>
+            <div class="color-option" data-color="linear-gradient(135deg,#14b8a6,#06b6d4)" style="background:linear-gradient(135deg,#14b8a6,#06b6d4)"></div>
+            <div class="color-option" data-color="linear-gradient(135deg,#f59e0b,#f97316)" style="background:linear-gradient(135deg,#f59e0b,#f97316)"></div>
+            <div class="color-option" data-color="linear-gradient(135deg,#3b82f6,#2dd4bf)" style="background:linear-gradient(135deg,#3b82f6,#2dd4bf)"></div>
+          </div>
+        </div>
+      </div>
+      <button class="btn-primary" style="width:100%;padding:14px;" id="btn-complete-welcome">开始使用</button>
+    </div>
+  </div>
+
+
+  <!-- 个人设置面板 -->
+  <div class="user-edit-backdrop" id="user-edit-backdrop"></div>
+  <div class="user-edit-panel" id="user-edit-panel">
+    <div class="user-edit-panel-title">
+      个人设置
+      <button class="user-edit-close" id="btn-close-user-edit">&times;</button>
+    </div>
+    <div class="user-avatar-picker">
+      <div class="user-avatar-large" id="edit-avatar-preview" style="background:linear-gradient(135deg,#c8874d,#5a8f6a)" onclick="document.getElementById('avatar-file-input').click()">
+        <span id="edit-avatar-text">用户</span>
+        <img id="edit-avatar-img" style="display:none;" alt="头像">
+        <div class="avatar-camera-icon">&#x1F4F7;</div>
+      </div>
+      <input type="file" id="avatar-file-input" accept="image/*" style="display:none;">
+      <div style="flex:1;">
+        <div class="form-label" style="margin-bottom:8px;">头像颜色</div>
+        <div class="color-picker-grid" id="edit-color-picker">
+          <div class="color-option selected" data-color="linear-gradient(135deg,#c8874d,#5a8f6a)" style="background:linear-gradient(135deg,#c8874d,#5a8f6a)"></div>
+          <div class="color-option" data-color="linear-gradient(135deg,#6366f1,#8b5cf6)" style="background:linear-gradient(135deg,#6366f1,#8b5cf6)"></div>
+          <div class="color-option" data-color="linear-gradient(135deg,#ec4899,#f43f5e)" style="background:linear-gradient(135deg,#ec4899,#f43f5e)"></div>
+          <div class="color-option" data-color="linear-gradient(135deg,#14b8a6,#06b6d4)" style="background:linear-gradient(135deg,#14b8a6,#06b6d4)"></div>
+          <div class="color-option" data-color="linear-gradient(135deg,#f59e0b,#f97316)" style="background:linear-gradient(135deg,#f59e0b,#f97316)"></div>
+          <div class="color-option" data-color="linear-gradient(135deg,#3b82f6,#2dd4bf)" style="background:linear-gradient(135deg,#3b82f6,#2dd4bf)"></div>
+        </div>
+        <div class="avatar-upload-actions">
+          <button onclick="document.getElementById('avatar-file-input').click()">上传图片</button>
+          <button id="btn-remove-avatar" onclick="removeAvatarImage()" style="display:none;">恢复默认</button>
+        </div>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">昵称</label>
+      <input type="text" class="form-input" id="edit-nickname" placeholder="请输入昵称" value="">
+    </div>
+    <div class="form-group">
+      <label class="form-label">角色</label>
+      <div class="role-selector" id="edit-role-selector">
+        <button class="role-btn active" data-role="student">学生</button>
+        <button class="role-btn" data-role="office">上班族</button>
+        <button class="role-btn" data-role="parent">家长</button>
+        <button class="role-btn" data-role="other">其他</button>
+      </div>
+    </div>
+    <button class="btn-primary" style="width:100%;margin-top:20px;" id="btn-save-user-profile">保存设置</button>
+  </div>
+
+
+  <!-- 轻提示 -->
+  <div class="alert-toast" id="alert-toast">
+    <span class="alert-toast-icon" id="alert-toast-icon"></span>
+    <span id="alert-toast-msg"></span>
+    <span class="alert-toast-close" id="alert-toast-close">&times;</span>
+  </div>
+
+
+  <!-- 侧边栏 -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-icon">&#x1F441;</div>
+      <div>
+        <div class="logo-text">用眼健康</div>
+        <div class="logo-sub">AI智能用眼健康终端</div>
+      </div>
+    </div>
+    <nav class="nav-menu">
+      <div class="nav-item active" data-page="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        数据概览
+      </div>
+      <div class="nav-item" data-page="monitor">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6m4.22-10.22l4.24-4.24M6.34 6.34L2.1 2.1m17.8 17.8l-4.24-4.24M6.34 17.66l-4.24 4.24M23 12h-6m-6 0H1m20.24-4.24l-4.24 4.24M6.34 6.34l-4.24-4.24"/></svg>
+        实时监测
+      </div>
+      <div class="nav-item" data-page="stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+        数据统计
+      </div>
+      <div class="nav-item" data-page="report">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        健康报告
+      </div>
+      <div class="nav-item" data-page="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        提醒设置
+      </div>
+    </nav>
+    <div class="eye-mode-switch">
+      <div class="eye-mode-label">
+        <span style="font-size:18px">&#x1F33F;</span>
+        <span id="eye-mode-text">护眼模式</span>
+      </div>
+      <div class="eye-mode-toggle" id="eye-mode-toggle"></div>
+    </div>
+    <div class="pro-upgrade-sidebar" id="pro-upgrade-sidebar">
+      <div class="pro-badge">免费</div>
+      <div class="pro-upgrade-text">全功能免费</div>
+    </div>
+    <div class="sidebar-daily-timer" id="sidebar-daily-timer" style="display:none">
+      <span class="sdt-label">今日剩余</span>
+      <strong class="sdt-value" id="sidebar-daily-value">0分钟</strong>
+    </div>
+    <div class="user-profile" id="user-profile-area">
+      <div class="user-avatar" id="sidebar-avatar">用户</div>
+      <div class="user-info">
+        <div class="user-name" id="sidebar-user-name">用户</div>
+        <div class="user-role" id="sidebar-user-role">未设置</div>
+      </div>
+      <div class="user-edit-hint">编辑 &#x270E;</div>
+    </div>
+    <div style="padding:8px 12px;margin:0 12px 8px;background:rgba(0,180,120,0.08);border-radius:8px;border:1px solid rgba(0,180,120,0.15);cursor:pointer;" onclick="showPrivacyModal()" title="点击查看隐私保护详情">
+      <div style="font-size:0.68rem;color:rgba(0,180,120,0.85);display:flex;align-items:center;gap:4px;">
+        &#x1F512; 您的监测数据仅存储在本设备，任何人都无法查看
+      </div>
+    </div>
+      <button class="mobile-nav-close" id="mobile-nav-close">&#x2715; 关闭</button>
+  </aside>
+
+
+
+
+  <!-- 侧边栏背景遮罩（移动端） -->
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+
+  <!-- 授权容器保留为空，免费版不提供任何付费入口 -->
+  <div class="modal-overlay" id="pro-modal" style="display:none"></div>
+
+  <!-- 协议弹窗，仅首次启动显示，同意后写入 localStorage -->
+  <style>
+    .doc-h { font-weight: 700; margin: 18px 0 8px; font-size: 0.88rem; display: flex; align-items: center; gap: 6px; }
+    .doc-h::before { content: ''; display: inline-block; width: 3px; height: 14px; background: var(--accent); border-radius: 2px; }
+    .doc-body { color: var(--muted); font-size: 0.78rem; line-height: 1.9; }
+    .doc-body p { margin-bottom: 8px; }
+    .doc-body strong { color: var(--ink); font-weight: 600; }
+    .doc-sub { font-weight: 700; margin: 10px 0 4px; font-size: 0.86rem; }
+    .doc-list { margin: 4px 0 8px 16px; }
+    .doc-list li { margin-bottom: 4px; }
+    .agree-line { display: flex; gap: 8px; align-items: flex-start; font-size: 0.75rem; color: var(--muted); line-height: 1.6; margin-bottom: 8px; cursor: pointer; }
+    .agree-line input { margin-top: 2px; flex-shrink: 0; accent-color: var(--accent); }
+    .btn-agree { width: 100%; padding: 12px; background: linear-gradient(135deg,#00d4aa,#0099ff); color: #fff; border: none; border-radius: 8px; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: opacity 0.2s; }
+    .btn-agree:disabled { background: #4a4a4a; color: #9a9a9a; cursor: not-allowed; }
+  </style>
+  <div class="modal-overlay" id="privacy-modal" style="display:none;z-index:10000;">
+    <div class="modal-content" style="max-width:560px;padding:0;overflow:hidden;max-height:88vh;display:flex;flex-direction:column;">
+      <div style="background:linear-gradient(135deg,#0a1628,#162040);padding:22px 20px;text-align:center;flex-shrink:0;">
+        <div style="font-size:2rem;margin-bottom:6px;">&#x1F6E1;</div>
+        <h2 style="font-size:1.2rem;color:#fff;margin:0 0 6px;">用户协议、隐私政策与使用须知</h2>
+        <p style="color:var(--muted);font-size:0.78rem;margin:0;">版本 V1.0　生效日期：2026年10月31日</p>
+      </div>
+      <div style="padding:18px 20px;overflow-y:auto;flex:1;">
+
+
+
+        <!-- 快速概览 -->
+        <div style="padding:12px;background:var(--bg2);border-radius:8px;border-left:3px solid var(--accent);">
+          <div style="font-weight:700;margin-bottom:8px;color:var(--accent);font-size:0.86rem;">&#x1F4CB; 五句话说明白</div>
+          <div style="color:var(--muted);font-size:0.78rem;line-height:1.9;">
+            1. 本系统是一款<strong>在本机运行的用眼行为监测工具</strong>，不是医疗器械，也不提供诊断结论。<br>
+            2. 摄像头画面<strong>逐帧处理、用完即丢</strong>，不录制、不截图、不上传。<br>
+            3. 监测记录、校准参数、个人设置<strong>全部保存在本机</strong>。<br>
+            4. <strong>功能完整、无需联网</strong>，全部计算在本机完成。<br>
+            5. 没有接入任何第三方统计、广告或推送服务，人脸信息不会提供给任何第三方。
+          </div>
+        </div>
+
+
+        <!-- 用户协议 -->
+        <div class="doc-h">一、用户协议</div>
+        <div class="doc-body">
+          <p><strong>1.1 服务内容</strong><br>本系统（以下简称“本应用”）通过设备摄像头采集面部关键点，计算用眼距离、头部姿态、眨眼频率与连续用眼时长，在超过您设定的阈值时给出提醒，并生成用眼行为统计。所有计算在本机完成。</p>
+          <p><strong>1.2 使用资格与未成年人</strong><br>您应具备完全民事行为能力。未满十八周岁的用户应在监护人陪同下阅读本协议并使用；<strong>不满十四周岁的儿童，须由父母或其他监护人同意并指导使用</strong>，监护人可随时要求停止处理并删除相关数据。</p>
+          <p><strong>1.3 知识产权</strong><br>本应用的界面设计、交互逻辑、算法实现与源代码受《中华人民共和国著作权法》保护。未经权利人书面许可，不得复制、修改、反编译、反向工程、分发或用于商业用途。本应用使用的开源组件遵循其各自许可证（见 3.5）。</p>
+          <p><strong>1.4 使用说明</strong><br>本系统当前版本功能完整，不限制使用次数与时长，不强制绑定账号或手机号。</p>
+          <p><strong>1.5 用户行为规范</strong><br>您不得：（a）对本应用进行反向工程、反编译或试图获取源代码；（b）绕过、篡改或以其他方式破坏本应用的授权校验机制；（c）将本应用用于任何违反法律法规的用途；（d）在未经他人同意的情况下，用本应用拍摄或监测他人面部。</p>
+          <p><strong>1.6 免责声明与责任限制</strong><br>本应用提供的数值、评分与提醒均基于图像估算，<strong>仅供用眼习惯管理参考，不构成医学诊断、治疗方案或健康建议</strong>。眼部不适、视力下降等问题请及时就医。因设备差异、光线条件、遮挡、算法误差造成的数值偏差，以及因您忽视提醒而产生的后果，本应用不承担责任。因不可抗力、浏览器或操作系统限制导致的服务中断，本应用不承担赔偿责任。</p>
+          <p><strong>1.7 协议变更与终止</strong><br>协议内容变更时会在应用内公告，并在本页面更新版本号与生效日期。若您不同意变更内容，可停止使用并清除本地数据；继续使用视为接受变更后的协议。</p>
+        </div>
+
+
+
+        <!-- 隐私政策 -->
+        <div class="doc-h">二、隐私政策</div>
+        <div class="doc-body">
+          <p><strong>2.1 处理者与联系方式</strong><br>个人信息处理者：本应用开发者（个人开发者）。联系方式见文末“联系我们”。本系统为单机软件，不设服务器。</p>
+
+
+
+          <div style="padding:10px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.28);border-radius:8px;margin:10px 0;">
+            <p style="margin:0;"><strong>2.2 关于人脸信息的单独告知</strong><br>人脸信息属于《个人信息保护法》规定的<strong>敏感个人信息</strong>。本应用处理人脸信息的范围、方式和边界如下：</p>
+            <ul class="doc-list" style="margin-bottom:0;">
+              <li><strong>处理内容</strong>：摄像头画面中的 468 个人脸关键点坐标，以及由此推算的眼部开合度、头部俯仰与偏转角度、面部像素宽度。</li>
+              <li><strong>处理目的</strong>：仅用于计算用眼距离、坐姿角度与眨眼频率，触发您设定的提醒。</li>
+              <li><strong>处理方式</strong>：在您的浏览器内存中逐帧计算，原始画面与关键点坐标<strong>不写入磁盘、不进入数据库、不发送到网络</strong>，处理完成后随帧丢弃。</li>
+              <li><strong>存储期限</strong>：人脸信息本身不存储，处理后即时删除；仅保留由它计算出的数值结果（如“距离 48cm”），保存在本机数据库，直到您主动删除。</li>
+              <li><strong>单独同意</strong>：本页面下方的第二个勾选项即为对人脸信息处理的单独同意。您可以拒绝或随时撤回，撤回后监测功能将停止，其他功能不受影响。</li>
+              <li><strong>不强制</strong>：本应用不使用人脸识别进行身份认证，也不要求您提供人脸信息才能使用其他功能。</li>
+            </ul>
+          </div>
+
+
+          <p><strong>2.3 处理的信息清单</strong></p>
+          <div style="padding:8px 12px;background:var(--bg2);border-radius:6px;margin:6px 0 12px;">
+            <table style="width:100%;border-collapse:collapse;font-size:0.76rem;">
+              <tr style="border-bottom:1px solid var(--rule);"><td style="padding:6px 4px;font-weight:600;color:var(--ink);width:32%;vertical-align:top;">人脸关键点</td><td style="padding:6px 4px;">摄像头画面中的人脸特征点与角度数值；<strong>仅内存处理，不存储、不上传</strong></td></tr>
+              <tr style="border-bottom:1px solid var(--rule);"><td style="padding:6px 4px;font-weight:600;color:var(--ink);vertical-align:top;">监测记录</td><td style="padding:6px 4px;">距离、眨眼频率、坐姿评分、连续用眼时长与异常记录；仅保存在本机</td></tr>
+              <tr style="border-bottom:1px solid var(--rule);"><td style="padding:6px 4px;font-weight:600;color:var(--ink);vertical-align:top;">个人设置</td><td style="padding:6px 4px;">昵称、角色、头像色、阈值、校准数据；仅保存在本机</td></tr>
+                                        </table>
+          </div>
+
+
+
+          <p><strong>2.4 处理目的与法律依据</strong><br>（a）实现用眼监测与提醒：基于您的同意（《个人信息保护法》第十三条第一项），其中人脸信息按第二十九条取得单独同意。<br>（b）本应用<strong>不进行用户画像、不用于广告投放、不用于训练任何模型</strong>。</p>
+
+
+          <p><strong>2.5 存储位置与保存期限</strong><br>（a）监测记录与个人设置保存在您当前使用的设备上，直到您在“设置”中清除或卸载本系统。<br>（b）人脸画面与关键点<strong>不存储</strong>，不存在保存期限问题。</p>
+
+
+          <p><strong>2.6 委托处理、共享与对外提供</strong><br>本应用不接入第三方统计、广告、推送或崩溃采集 SDK，不向任何第三方出售、共享、转让您的个人信息与人脸信息。仅在以下情形对外提供：（a）取得您的单独同意；（b）法律法规规定或司法机关、行政机关依法要求；（c）为维护您或他人的生命健康与财产安全所必需。本应用使用的人脸关键点模型为本地开源组件，运行过程不联网、不回传数据。</p>
+
+
+
+          <p><strong>2.7 安全措施</strong><br>（a）监测数据全程留在本机，不经网络传输，从链路上消除泄露风险。<br>（b）本系统不采集设备指纹，不生成可用于追踪用户的标识。</p>
+
+
+          <p><strong>2.8 您的权利</strong><br>（a）<strong>查阅与复制</strong>：在“设置—数据管理”中导出全部监测记录（JSON/CSV）。<br>（b）<strong>更正</strong>：随时修改昵称、头像与各项阈值。<br>（c）<strong>删除</strong>：在“设置—数据管理”中清除监测记录，或清除浏览器站点数据，即可删除全部本地信息。<br>（d）<strong>撤回同意</strong>：在“设置—权限管理”中关闭摄像头，或在浏览器地址栏的权限图标中撤销授权；撤回后监测停止，其余功能仍可使用。<br>（e）<strong>投诉举报</strong>：可向开发者反馈，也可向网信、市场监管等主管部门投诉。</p>
+
+
+          <p><strong>2.9 未成年人信息</strong><br>本应用不会主动识别用户年龄，也不面向儿童做专门营销。不满十四周岁的儿童使用时，须由监护人阅读本政策并同意；监护人发现儿童在未同意的情况下使用了本应用，可联系开发者删除相关数据（本系统不设服务器，不保存任何服务器数据）。</p>
+
+
+          <p><strong>2.10 政策更新</strong><br>本政策更新时会在本页面更新版本号与生效日期，重大变更会以弹窗形式再次征得您的同意。您可在本页面随时回看完整文本。</p>
+        </div>
+
+
+        <!-- 使用须知 -->
+        <div class="doc-h">三、使用须知</div>
+        <div class="doc-body">
+          <p><strong>3.1 非医疗器械声明</strong><br>本应用<strong>不属于医疗器械</strong>，未取得医疗器械注册证，不具备疾病诊断、治疗、监护功能。页面中的“健康报告”“科学监测”等表述指用眼行为的统计与分析，<strong>不构成医学结论</strong>。</p>
+          <p><strong>3.2 适用与慎用情形</strong><br>适用于日常办公、学习、网课等场景的用眼习惯管理。以下情形请遵医嘱使用，或暂不使用：眼部手术后恢复期、急性眼部炎症、医生要求限制用眼者；对摄像头补光或屏幕亮度敏感者。</p>
+          <p><strong>3.3 正确使用方法</strong><br>（a）摄像头正对使用者，画面中只出现一人，面部完整可见；<br>（b）建议距离屏幕 50–70cm，环境光均匀，避免逆光与强侧光；<br>（c）首次使用请完成“距离校准、坐姿校准、EAR 校准”，更换设备或调整摄像头位置后需重新校准；<br>（d）长时间使用时保持设备供电与页面在前台，浏览器切到后台会暂停画面采集。</p>
+          <p><strong>3.4 已知局限</strong><br>（a）距离基于单目摄像头与面部像素宽度估算，受镜头视角、分辨率、美颜或虚拟背景影响，存在约 ±10% 误差；<br>（b）光线过暗、佩戴口罩、刘海遮挡、侧脸或低头幅度过大时，关键点可能丢失，界面会显示“未检测到面部”；<br>（c）戴眼镜可能影响眨眼识别，建议使用“EAR 校准”补偿；<br>（d）多人在画面中时只跟踪置信度最高的一张脸；<br>（e）浏览器标签页处于后台时，浏览器会限制视频帧率，统计可能不连续。</p>
+          <p><strong>3.5 第三方组件与许可</strong><br>本应用使用以下开源组件，均随安装包本地加载，不发起网络请求：<br>（a）MediaPipe Tasks Vision（Google，Apache License 2.0）——人脸关键点检测；<br>（b）ECharts（Apache Software Foundation，Apache License 2.0）——统计图表渲染；<br>（c）Face Landmarker 模型文件（Google，Apache License 2.0）。<br>上述组件的著作权归其各自权利人所有，本应用仅在其许可证范围内使用。</p>
+          <p><strong>3.6 运行环境</strong><br>推荐 Chrome / Edge 90 及以上版本，需具备可用摄像头。直接双击 index.html 即可使用全部功能（浏览器对文件页面限制较多，软件会自动改用随包的离线数据包加载模型）；也可通过随包的启动脚本（http://localhost）或任何 HTTPS 地址访问。本应用支持离线运行，断网不影响监测与统计。</p>
+        </div>
+
+
+
+        <!-- 联系我们 -->
+        <div style="padding:12px;background:var(--bg2);border-radius:8px;margin-top:14px;">
+          <div style="font-weight:600;margin-bottom:6px;color:var(--accent);font-size:0.84rem;">&#x1F4EC; 联系我们</div>
+          <div style="color:var(--muted);font-size:0.78rem;line-height:1.8;">
+            开发者：EyeGuard 团队<br>
+            联系方式：可通过您获得本软件时附带的说明或渠道与我们联系。<br>
+            说明：本软件为单机软件，全部数据保存在您的本机，无需也不收集您的任何联系信息。适用中华人民共和国法律。
+          </div>
+        </div>
+      </div>
+
+
+      <div style="padding:14px 20px;flex-shrink:0;border-top:1px solid var(--rule);background:var(--bg-card);">
+        <label class="agree-line">
+          <input type="checkbox" id="agree-terms" onchange="syncAgreeButton()">
+          <span>我已阅读并同意上述《用户协议》与《隐私政策》</span>
+        </label>
+        <label class="agree-line">
+          <input type="checkbox" id="agree-face" onchange="syncAgreeButton()">
+          <span>我单独同意本应用调用摄像头，在本机处理我的人脸信息用于用眼监测（不存储、不上传）</span>
+        </label>
+        <button class="btn-agree" id="btn-accept-privacy" onclick="acceptPrivacy()" disabled>同意并开始使用</button>
+        <div id="privacy-decline-row" style="text-align:center;margin-top:8px;">
+          <a href="javascript:void(0)" onclick="declinePrivacy()" style="color:var(--muted);font-size:0.74rem;text-decoration:underline;">暂不同意</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+
+  <!-- 主内容 -->
+  <main class="main-content">
+    <header class="header">
+      <h1 class="header-title" id="page-title">数据概览</h1>
+      <div class="medical-badge">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+        </svg>
+        科学监测系统 V1.0
+      </div>
+      <div class="header-actions">
+        <button class="header-btn" id="header-refresh-btn" title="功能异常时刷新页面">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          刷新
+        </button>
+        <button class="eye-care-toggle" id="eye-care-toggle" title="护眼模式">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z"/></svg>
+          护眼
+        </button>
+        <button class="header-btn" id="header-settings-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          设置
+        </button>
+        <div class="status-badge">
+          <span class="status-dot"></span>
+          <span id="header-device-count">设备在线</span>
+        </div>
+      </div>
+    </header>
+
+
+
+    <div class="content">
+
+
+
+      <!-- 数据概览 -->
+      <div class="page active" id="page-dashboard">
+
+
+
+        <!-- 设备状态 -->
+        <div class="device-status-panel">
+          <div class="device-status-panel-title">&#x1F517; 设备连接状态</div>
+          <div class="device-status-grid" id="device-status-grid">
+            <div class="device-status-card" data-device-type="hardware" id="card-hardware">
+              <button class="device-toggle-btn active" data-device-toggle="hardware"></button>
+              <div class="device-status-card-header">
+                <div class="device-status-card-name"><span class="ds-icon">&#x1F4F7;</span><span id="card-hardware-name">硬件终端</span></div>
+                <div class="device-status-indicator disconnected" id="indicator-hardware"><span class="ds-dot"></span>未连接</div>
+              </div>
+              <div class="device-status-card-desc" id="desc-hardware">外接AI摄像头模块，需要插入设备并识别</div>
+              <div class="ds-click-hint">点击识别USB设备</div>
+            </div>
+            <div class="device-status-card" data-device-type="laptop" id="card-laptop">
+              <button class="device-toggle-btn active" data-device-toggle="laptop"></button>
+              <div class="device-status-card-header">
+                <div class="device-status-card-name"><span class="ds-icon">&#x1F4BB;</span><span id="card-laptop-name">笔记本摄像头</span></div>
+                <div class="device-status-indicator disconnected" id="indicator-laptop"><span class="ds-dot"></span>未连接</div>
+              </div>
+              <div class="device-status-card-desc" id="desc-laptop">使用本机摄像头画面</div>
+              <div class="ds-click-hint">点击检测本机摄像头</div>
+            </div>
+            <div class="device-status-card" data-device-type="phone" id="card-phone">
+              <button class="device-toggle-btn active" data-device-toggle="phone"></button>
+              <div class="device-status-card-header">
+                <div class="device-status-card-name"><span class="ds-icon">&#x1F4F1;</span><span id="card-phone-name">手机</span></div>
+                <div class="device-status-indicator disconnected" id="indicator-phone"><span class="ds-dot"></span>未连接</div>
+              </div>
+              <div class="device-status-card-desc" id="desc-phone">在手机浏览器打开本页面后选择</div>
+              <div class="ds-click-hint">点击识别手机环境</div>
+            </div>
+            <div class="device-status-card" data-device-type="tablet" id="card-tablet">
+              <button class="device-toggle-btn active" data-device-toggle="tablet"></button>
+              <div class="device-status-card-header">
+                <div class="device-status-card-name"><span class="ds-icon">&#x1F4F1;</span><span id="card-tablet-name">平板</span></div>
+                <div class="device-status-indicator disconnected" id="indicator-tablet"><span class="ds-dot"></span>未连接</div>
+              </div>
+              <div class="device-status-card-desc" id="desc-tablet">在平板浏览器打开本页面后选择</div>
+              <div class="ds-click-hint">点击识别平板环境</div>
+            </div>
+            <div class="device-status-card" data-device-type="usb-sensor" id="card-usb-sensor">
+              <button class="device-toggle-btn active" data-device-toggle="usb-sensor"></button>
+              <div class="device-status-card-header">
+                <div class="device-status-card-name"><span class="ds-icon">&#x1F4E1;</span><span id="card-usb-sensor-name">USB传感器</span></div>
+                <div class="device-status-indicator disconnected" id="indicator-usb-sensor"><span class="ds-dot"></span>未连接</div>
+              </div>
+              <div class="device-status-card-desc" id="desc-usb-sensor">外接环境光/距离传感器，需要插入设备并识别</div>
+              <div class="ds-click-hint">点击识别USB设备</div>
+            </div>
+            <div class="device-status-card" data-device-type="bt-le" id="card-bt-le">
+              <button class="device-toggle-btn active" data-device-toggle="bt-le"></button>
+              <div class="device-status-card-header">
+                <div class="device-status-card-name"><span class="ds-icon">&#x1F535;</span><span id="card-bt-le-name">蓝牙BLE</span></div>
+                <div class="device-status-indicator disconnected" id="indicator-bt-le"><span class="ds-dot"></span>未连接</div>
+              </div>
+              <div class="device-status-card-desc" id="desc-bt-le">蓝牙低功耗设备，支持智能灯带、环境光传感器</div>
+              <div class="ds-click-hint">点击配对蓝牙设备</div>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- 注意事项提示 -->
+        <div class="dashboard-notice-bar" style="background:linear-gradient(135deg,rgba(196,148,60,0.12),rgba(196,148,60,0.05)); border:1px solid rgba(196,148,60,0.25); border-radius:var(--radius-sm); padding:12px 16px; margin-bottom:16px; display:flex; align-items:center; gap:12px; font-size:13px; color:var(--muted);">
+          <span style="font-size:18px; flex-shrink:0;">&#x26A0;</span>
+          <div>
+            <strong style="color:var(--ink);">使用提示：</strong>人脸识别只在停留本页时运行，切走可能中断。
+          </div>
+        </div>
+
+
+
+        <!-- 实时指标条 -->
+        <div class="ai-monitor-bar">
+          <div class="ai-monitor-bar-title"><span class="ai-pulse"></span> AI实时监测<span class="live-dot inactive" id="dashboard-live-dot"></span></div>
+          <div class="ai-metric-mini">
+            <span class="ai-metric-mini-icon">&#x1F441;</span>
+            <div class="ai-metric-mini-info">
+              <div class="ai-metric-mini-label">眨眼频率</div>
+              <div class="ai-metric-mini-value warn" id="ai-blink-rate">--</div>
+            </div>
+          </div>
+          <div class="ai-metric-mini">
+            <span class="ai-metric-mini-icon">&#x1F4CF;</span>
+            <div class="ai-metric-mini-info">
+              <div class="ai-metric-mini-label">视距</div>
+              <div class="ai-metric-mini-value warn" id="ai-distance">--</div>
+            </div>
+          </div>
+          <div class="ai-metric-mini">
+            <span class="ai-metric-mini-icon">&#x1F9D1;</span>
+            <div class="ai-metric-mini-info">
+              <div class="ai-metric-mini-label">坐姿</div>
+              <div class="ai-metric-mini-value warn" id="ai-posture">--</div>
+            </div>
+          </div>
+          <div class="ai-algo-tag">&#x1F916; EAR + FaceDet</div>
+        </div>
+
+
+
+        <!-- 场景模式 -->
+        <div class="scene-mode-panel">
+          <div class="scene-mode-title">&#x1F3AC; 场景模式</div>
+          <div class="scene-mode-grid" id="scene-mode-grid">
+            <div class="scene-mode-btn active" data-scene="office">
+              <span class="sm-icon">&#x1F4BC;</span>
+              <div class="sm-name">办公</div>
+              <div class="sm-desc">标准办公距离，30分钟提醒</div>
+            </div>
+            <div class="scene-mode-btn" data-scene="reading">
+              <span class="sm-icon">&#x1F4DA;</span>
+              <div class="sm-name">阅读</div>
+              <div class="sm-desc">近距离阅读，20分钟提醒</div>
+            </div>
+            <div class="scene-mode-btn" data-scene="gaming">
+              <span class="sm-icon">&#x1F3AE;</span>
+              <div class="sm-name">游戏</div>
+              <div class="sm-desc">游戏场景，25分钟提醒</div>
+            </div>
+            <div class="scene-mode-btn" data-scene="video">
+              <span class="sm-icon">&#x1F4FA;</span>
+              <div class="sm-name">影视</div>
+              <div class="sm-desc">远距离观看，40分钟提醒</div>
+            </div>
+            <div class="scene-mode-btn" data-scene="custom">
+              <span class="sm-icon">&#x2699;&#xFE0F;</span>
+              <div class="sm-name">自定义</div>
+              <div class="sm-desc">自由调节阈值参数</div>
+            </div>
+          </div>
+          <div class="scene-mode-detail" id="scene-mode-detail">
+            <span>&#x1F4A1;</span>
+            <span>当前模式：<strong id="scene-current-name">办公</strong> | 距离阈值：<strong id="scene-threshold-dist">40cm</strong> | 提醒间隔：<strong id="scene-threshold-time">30分钟</strong> | 眨眼预警：<strong id="scene-threshold-blink">10次/min</strong></span>
+          </div>
+        </div>
+
+
+        <!-- 今日目标 -->
+        <div class="daily-goal-card" id="daily-goal-card">
+          <div class="daily-goal-head">
+            <span>&#x1F3AF; 今日护眼目标</span>
+            <span class="daily-goal-status" id="daily-goal-status">未开始</span>
+          </div>
+          <div class="daily-goal-bar"><div class="daily-goal-fill" id="daily-goal-fill"></div></div>
+          <div class="daily-goal-meta">
+            <span id="daily-goal-time">今日用眼 0 分钟，目标 6 小时以内</span>
+            <span id="daily-goal-alerts">异常 0 条</span>
+          </div>
+        </div>
+
+
+        <!-- 统计卡片 -->
+        <div class="stats-grid">
+          <div class="stat-card blue">
+            <div class="stat-header">
+              <span class="stat-label">今日用眼时长</span>
+              <div class="stat-icon">&#x23F0;</div>
+            </div>
+            <div class="stat-value" id="kpi-duration">--<span class="stat-unit"> 小时</span></div>
+            <div class="stat-trend" id="kpi-duration-trend">等待监测数据</div>
+          </div>
+          <div class="stat-card green">
+            <div class="stat-header">
+              <span class="stat-label">眨眼频率</span>
+              <div class="stat-icon">&#x1F441;</div>
+            </div>
+            <div class="stat-value" id="kpi-blink">--<span class="stat-unit"> 次/分</span></div>
+            <div class="stat-trend" id="kpi-blink-trend">等待监测数据</div>
+          </div>
+          <div class="stat-card orange">
+            <div class="stat-header">
+              <span class="stat-label">平均视距</span>
+              <div class="stat-icon">&#x1F4CF;</div>
+            </div>
+            <div class="stat-value" id="kpi-distance">--<span class="stat-unit"> cm</span></div>
+            <div class="stat-trend" id="kpi-distance-trend">等待监测数据</div>
+          </div>
+          <div class="stat-card purple">
+            <div class="stat-header">
+              <span class="stat-label">异常记录</span>
+              <div class="stat-icon">&#x1F514;</div>
+            </div>
+            <div class="stat-value" id="kpi-alerts">--<span class="stat-unit"> 条</span></div>
+            <div class="stat-trend" id="kpi-alerts-trend">等待监测数据</div>
+          </div>
+        </div>
+
+
+        <!-- 图表 -->
+        <div class="chart-grid">
+          <div class="chart-card">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">近7天用眼时长趋势</div>
+                <div class="chart-subtitle">每日累计用眼小时数</div>
+              </div>
+              <div class="chart-actions">
+                <button class="btn-sm active" data-range="7">7天</button>
+                <button class="btn-sm" data-range="30">30天</button>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-usage-trend"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">异常类型分布</div>
+                <div class="chart-subtitle">各类异常占比</div>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-alert-pie"></div>
+          </div>
+          <div class="chart-card full-width">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">用眼热力图</div>
+                <div class="chart-subtitle">每小时用眼强度</div>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-heatmap"></div>
+          </div>
+        </div>
+      </div>
+
+
+      <!-- 实时监测 -->
+      <div class="page" id="page-monitor">
+        <div class="monitor-body">
+          <div class="monitor-sidebar">
+
+
+        <!-- 设备选择 -->
+        <div class="device-selector-section">
+          <div class="device-selector-title">&#x1F4F7; 选择监测设备</div>
+          <div class="monitor-device-title" id="monitor-device-title">所有设备（点击选择或连接）</div>
+          <div class="device-selector" id="monitor-device-selector">
+          </div>
+        </div>
+
+
+        <!-- 校准 -->
+        <div class="calibration-panel">
+          <div class="calibration-panel-title">&#x1F3AF; 校准面板</div>
+
+
+          <div class="cal-notice" id="cal-notice">
+            <span>&#x26A0;</span>
+            <span>尚未校准，距离与坐姿误差可能较大，建议点下方按钮完成校准</span>
+          </div>
+          <div class="calibration-grid">
+            <div class="calibration-item">
+              <div class="calibration-item-label">面部距离校准</div>
+              <div class="calibration-item-value" id="cal-dist">未校准</div>
+              <div class="calibration-item-status pending" id="cal-dist-status">待校准（请坐在40cm处）</div>
+              <div class="cal-progress-bar"><div class="cal-progress-fill" id="cal-dist-progress"></div></div>
+              <button class="calibrate-btn" id="btn-cal-dist" onclick="calibrateDistance()">校准距离</button>
+            </div>
+            <div class="calibration-item">
+              <div class="calibration-item-label">眼睛EAR基线</div>
+              <div class="calibration-item-value" id="cal-ear">未校准</div>
+              <div class="calibration-item-status pending" id="cal-ear-status">待校准（睁眼保持2秒）</div>
+              <div class="cal-progress-bar"><div class="cal-progress-fill" id="cal-ear-progress"></div></div>
+              <button class="calibrate-btn" id="btn-cal-ear" onclick="calibrateEAR()">校准EAR</button>
+            </div>
+            <div class="calibration-item">
+              <div class="calibration-item-label">坐姿角度基线</div>
+              <div class="calibration-item-value" id="cal-posture">未校准</div>
+              <div class="calibration-item-status pending" id="cal-posture-status">待校准（请坐直）</div>
+              <div class="cal-progress-bar"><div class="cal-progress-fill" id="cal-posture-progress"></div></div>
+              <button class="calibrate-btn" id="btn-cal-posture" onclick="calibratePosture()">校准坐姿</button>
+            </div>
+          </div>
+          <button class="calibrate-all-btn" id="btn-cal-all" onclick="calibrateAll()">一键校准全部</button>
+
+
+
+          <details class="measure-note">
+            <summary>测量原理与误差说明</summary>
+            <div class="measure-note-body">
+              <p>距离：按面部在画面里的像素宽度结合镜头视角估算，与真实距离约有 10% 到 20% 的偏差，校准后更接近。</p>
+              <p>眨眼：按眼部关键点的开合比例计算，戴眼镜、逆光或侧脸时会偏差，可以用 EAR 校准补偿。</p>
+              <p>坐姿：按头部倾角估算，反映低头和偏头，测不到驼背。</p>
+              <p>这些数值用于习惯提醒，不能代替视力检查，也不构成诊断依据。</p>
+            </div>
+          </details>
+        </div>
+
+
+
+          </div>
+          <div class="monitor-body-right">
+
+        <!-- 监测画面 -->
+        <div class="monitor-grid">
+          <div class="monitor-main">
+            <div class="monitor-video" id="monitor-video-container">
+              <video id="monitor-video" autoplay playsinline muted style="display:none;"></video>
+              <canvas id="monitor-overlay-canvas" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;border-radius:var(--radius-sm);z-index:2;"></canvas>
+              <div class="video-overlay">
+                <div class="live-badge" id="monitor-live-badge" style="display:none;">实时</div>
+                <div class="scan-line" id="monitor-scan-line" style="display:none;"></div>
+              </div>
+              <div class="monitor-placeholder" id="monitor-placeholder">
+                <div class="cam-icon">&#x1F4F7;</div>
+                <div>选择设备并开启监测</div>
+                <button class="cam-auth-btn" id="btn-start-monitor">开启监测</button>
+                <div id="ai-loading-bar" style="width:80%;max-width:260px;margin:8px auto 0;height:4px;background:rgba(255,255,255,0.15);border-radius:2px;overflow:hidden;">
+                  <div id="ai-loading-progress" style="width:0%;height:100%;background:linear-gradient(90deg,#c8874d,#e8a84d);border-radius:2px;transition:width 0.4s ease;"></div>
+                </div>
+                <div id="ai-loading-text" style="font-size:11px;color:#8a8578;margin-top:4px;text-align:center;">正在加载AI检测模块...</div>
+                <div class="monitor-tip-row" id="monitor-tip-row">功能异常时刷新页面即可。长时间监测建议调长手机熄屏时间</div>
+              </div>
+            </div>
+            <div class="monitor-status-bar" id="monitor-status-bar">
+              <div class="monitor-status-item"><span class="monitor-status-dot" id="ms-dot-face"></span><span id="ms-text-face">面部检测: 待开启</span></div>
+              <div class="monitor-status-item"><span class="monitor-status-dot" id="ms-dot-ear"></span><span id="ms-text-ear">眨眼检测: 待开启</span></div>
+              <div class="monitor-status-item"><span class="monitor-status-dot" id="ms-dot-dist"></span><span id="ms-text-dist">距离估算: 待开启</span></div>
+              <div class="monitor-status-item"><span class="monitor-status-dot" id="ms-dot-posture"></span><span id="ms-text-posture">坐姿检测: 待开启</span></div>
+            </div>
+            <div class="monitor-ai-info" id="monitor-ai-info">
+              <span id="algo-info">&#x1F9E0; 算法: MediaPipe 468点3D面部关键点 + EAR几何计算</span>
+              <span class="info-tag">实时</span>
+              <span class="info-tag">本地运算</span>
+            </div>
+          </div>
+          <div class="monitor-metrics">
+            <div class="metric-box">
+              <div class="metric-value good" id="m-blink-rate">--</div>
+              <div class="metric-label">眨眼频率</div>
+              <div class="metric-unit">次/分钟</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value good" id="m-ear">--</div>
+              <div class="metric-label">EAR值</div>
+              <div class="metric-unit">Eye Aspect Ratio</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value good" id="m-distance">--</div>
+              <div class="metric-label">面部距离</div>
+              <div class="metric-unit">厘米</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value good" id="m-posture">--</div>
+              <div class="metric-label">坐姿角度</div>
+              <div class="metric-unit">度</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value good" id="m-session-time">0:00</div>
+              <div class="metric-label">本次监测时长</div>
+              <div class="metric-unit">分:秒</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-value good" id="m-alert-count">0</div>
+              <div class="metric-label">本次提醒次数</div>
+              <div class="metric-unit">次</div>
+            </div>
+          </div>
+        </div>
+          </div>
+        </div>
+
+
+        <!-- 控制按钮 -->
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <button class="cam-auth-btn" id="btn-toggle-facebox" onclick="toggleFaceBox()" style="flex:1;background:rgba(106,155,106,0.8);font-size:13px;padding:8px;">隐藏识别框</button>
+          <button class="cam-auth-btn" id="btn-pause-alert" onclick="toggleAlertPause()" style="flex:1;background:rgba(90,143,106,0.8);font-size:13px;padding:8px;">暂停提醒</button>
+          <button class="cam-auth-btn" id="btn-stop-monitor" onclick="stopMonitoring()" style="flex:1;background:rgba(196,78,78,0.8);font-size:13px;padding:8px;display:none;">停止监测</button>
+        </div>
+
+        <!-- 日志 -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:14px;font-weight:600;color:var(--ink);">监测日志</div>
+          <div style="font-size:11px;color:var(--muted);" id="log-count-label">最近 20 条</div>
+        </div>
+        <div class="log-list" id="monitor-log-list">
+          <div class="log-item">
+            <div class="log-time">--</div>
+            <div class="log-icon rest">&#x1F4CC;</div>
+            <div class="log-content">
+              <div class="log-title">等待监测开始</div>
+              <div class="log-desc">开启摄像头后自动开始监测</div>
+            </div>
+            <div class="log-tag info">等待中</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 数据统计 -->
+      <div class="page" id="page-stats">
+        <div class="chart-grid">
+          <div class="chart-card">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">实时用眼数据</div>
+                <div class="chart-subtitle">最近30秒滑动窗口</div>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-realtime"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">本周 vs 上周对比</div>
+                <div class="chart-subtitle">各项指标周对比</div>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-compare"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">多维健康雷达</div>
+                <div class="chart-subtitle">综合眼部健康评估</div>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-radar"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">每日详细数据</div>
+                <div class="chart-subtitle">按小时段分析</div>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-daily-detail"></div>
+          </div>
+          <div class="chart-card full-width">
+            <div class="chart-header">
+              <div>
+                <div class="chart-title">健康趋势追踪</div>
+                <div class="chart-subtitle">近30天各项指标变化</div>
+              </div>
+            </div>
+            <div class="chart-container tall" id="chart-health-trend"></div>
+          </div>
+        </div>
+      </div>
+
+
+      <!-- 健康报告 -->
+      <div class="page" id="page-report">
+        <div class="report-header">
+          <div>
+            <div class="report-title">用眼健康报告</div>
+            <div class="report-subtitle" id="report-date">2026年7月7日</div>
+          </div>
+          <div class="report-score">
+            <div class="report-score-value">--</div>
+            <div class="report-score-label">健康评分</div>
+          </div>
+        </div>
+        <div class="report-grid">
+          <div class="report-card">
+            <div class="report-card-title">&#x1F441; 眨眼健康</div>
+            <div class="report-item"><span class="report-item-label">平均眨眼频率</span><span class="report-item-value" id="report-blink-avg">--</span></div>
+            <div class="report-item"><span class="report-item-label">最长持续不眨眼</span><span class="report-item-value" id="report-blink-max">--</span></div>
+            <div class="report-item"><span class="report-item-label">双眼平衡性</span><span class="report-item-value" id="report-blink-balance">--</span></div>
+            <div class="progress-bar"><div class="progress-fill" id="report-blink-bar" style="width:0%"></div></div>
+          </div>
+          <div class="report-card">
+            <div class="report-card-title">&#x1F4CF; 用眼距离</div>
+            <div class="report-item"><span class="report-item-label">平均视距</span><span class="report-item-value" id="report-dist-avg">--</span></div>
+            <div class="report-item"><span class="report-item-label">最近视距</span><span class="report-item-value" id="report-dist-min">--</span></div>
+            <div class="report-item"><span class="report-item-label">标准距离达标率</span><span class="report-item-value" id="report-dist-rate">--</span></div>
+            <div class="progress-bar"><div class="progress-fill" id="report-dist-bar" style="width:0%"></div></div>
+          </div>
+          <div class="report-card">
+            <div class="report-card-title">&#x1F9D1; 坐姿习惯</div>
+            <div class="report-item"><span class="report-item-label">平均倾斜角度</span><span class="report-item-value" id="report-posture-avg">--</span></div>
+            <div class="report-item"><span class="report-item-label">驼背检测</span><span class="report-item-value" id="report-posture-hump">--</span></div>
+            <div class="report-item"><span class="report-item-label">不良姿势占比</span><span class="report-item-value" id="report-posture-bad">--</span></div>
+            <div class="progress-bar"><div class="progress-fill" id="report-posture-bar" style="width:0%"></div></div>
+          </div>
+        </div>
+
+
+
+        <div class="stats-grid">
+          <div class="stat-card blue">
+            <div class="stat-header"><span class="stat-label">电脑信息</span><div class="stat-icon">&#x1F4BB;</div></div>
+            <div class="device-info-bar" id="report-device-info" style="border-top:none;padding-top:0;">
+              <div class="device-info-item" id="report-device-cpu"><strong>处理器:</strong> 检测中...</div>
+              <div class="device-info-item" id="report-device-screen"><strong>屏幕:</strong> 检测中...</div>
+              <div class="device-info-item" id="report-device-mem"><strong>内存:</strong> 检测中...</div>
+            </div>
+          </div>
+          <div class="stat-card green">
+            <div class="stat-header"><span class="stat-label">本周达标天数</span><div class="stat-icon">&#x1F4C5;</div></div>
+            <div class="stat-value" id="report-stat-days"><span class="stat-unit">暂无数据</span></div>
+            <div class="stat-trend" id="report-stat-days-trend">开始监测后自动统计</div>
+          </div>
+          <div class="stat-card orange">
+            <div class="stat-header"><span class="stat-label">累计用眼</span><div class="stat-icon">&#x23F3;</div></div>
+            <div class="stat-value" id="report-stat-hours"><span class="stat-unit">暂无数据</span></div>
+            <div class="stat-trend" id="report-stat-hours-trend">开始监测后自动统计</div>
+          </div>
+          <div class="stat-card purple">
+            <div class="stat-header"><span class="stat-label">护眼积分</span><div class="stat-icon">&#x2B50;</div></div>
+            <div class="stat-value" id="report-stat-points"><span class="stat-unit">暂无数据</span></div>
+            <div class="stat-trend" id="report-stat-points-trend">开始监测后自动统计</div>
+          </div>
+        </div>
+        <div style="margin-top:14px;padding:10px 14px;background:var(--bg2);border-radius:8px;font-size:0.74rem;color:var(--muted);line-height:1.7;">
+          <strong style="color:var(--ink);">说明：</strong>本报告统计的是摄像头采集到的用眼行为数据，用于用眼习惯管理参考，<strong style="color:var(--ink);">不构成医学诊断或治疗建议</strong>。数值受环境光线、拍摄角度与设备分辨率影响，存在偏差。
+        </div>
+      </div>
+
+
+
+      <!-- 提醒设置 -->
+      <div class="page" id="page-settings">
+        <div class="settings-grid">
+
+
+          <!-- 阈值设置 -->
+          <div class="settings-card">
+            <div class="settings-title">&#x1F4CA; 监测阈值设置</div>
+            <div class="form-group">
+              <label class="form-label">距离预警阈值（cm）</label>
+              <input type="range" class="form-slider" id="slider-distance" min="20" max="80" value="40">
+              <div class="slider-value" id="slider-distance-val">40cm</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" style="color:var(--warning,#c8943c);">距离警告阈值（cm，高于预警值）</label>
+              <input type="range" class="form-slider" id="slider-distance-warn" min="25" max="90" value="50">
+              <div class="slider-value" id="slider-distance-warn-val" style="color:var(--warning);">50cm</div>
+            </div>
+            <div class="form-group">
+              <div class="settings-row" style="align-items:center; gap:8px;">
+                <label class="form-label" style="margin-bottom:0;">提醒间隔</label>
+                <input type="number" id="setting-interval-min" min="0" max="60" value="0" style="width:55px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.thresholds.intervalMin=+this.value">
+                <span>分</span>
+                <input type="number" id="setting-interval-sec" min="0" max="59" value="30" style="width:55px;padding:6px 8px;border:1px solid var(--border,#d8d3c9);border-radius:6px;background:var(--bg,#fff);font-size:14px;text-align:center;color:var(--ink);" oninput="appState.thresholds.intervalSec=+this.value">
+                <span>秒</span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">眨眼预警频率（次/min，低于此值触发预警）</label>
+              <input type="range" class="form-slider" id="slider-blink" min="3" max="25" value="10">
+              <div class="slider-value" id="slider-blink-val">10次/min</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" style="color:var(--warning,#c8943c);">眨眼警告频率（次/min，高于预警值）</label>
+              <input type="range" class="form-slider" id="slider-blink-warn" min="5" max="35" value="15">
+              <div class="slider-value" id="slider-blink-warn-val" style="color:var(--warning);">15次/min</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">坐姿角度阈值（较差）</label>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input type="range" id="slider-posture" min="30" max="90" step="1" value="70" class="form-slider" oninput="syncPostureSlider()">
+                <span id="slider-posture-val" class="slider-value">70°</span>
+              </div>
+              <small class="form-hint">低于此角度触发提醒</small>
+            </div>
+            <div class="form-group">
+              <label class="form-label" style="color:var(--warning,#c8943c);">坐姿角度阈值（一般）</label>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input type="range" id="slider-posture-warn" min="40" max="95" step="1" value="80" class="form-slider" oninput="syncPostureWarnSlider()">
+                <span id="slider-posture-warn-val" class="slider-value" style="color:var(--warning);">80°</span>
+              </div>
+              <small class="form-hint">低于此角度显示警告（不能低于较差阈值）</small>
+            </div>
+            <div class="form-group">
+              <label class="form-label">EAR闭眼阈值</label>
+              <input type="range" class="form-slider" id="slider-ear" min="10" max="30" value="22" step="1">
+              <div class="slider-value" id="slider-ear-val">0.22</div>
+            </div>
+          </div>
+
+
+
+          <!-- 权限设置 -->
+          <div class="settings-card">
+            <div class="settings-title">&#x1F510; 权限管理</div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">摄像头权限</div>
+                <div class="toggle-desc">用于面部检测和用眼监测</div>
+                <div class="perm-error-hint" id="perm-error-camera"></div>
+              </div>
+              <div class="toggle-switch" id="perm-toggle-camera" data-perm="camera"></div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">蓝牙权限</div>
+                <div class="toggle-desc">用于连接蓝牙手机/平板/BLE设备</div>
+                <div class="perm-error-hint" id="perm-error-bluetooth"></div>
+              </div>
+              <div class="toggle-switch" id="perm-toggle-bluetooth" data-perm="bluetooth"></div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">USB权限</div>
+                <div class="toggle-desc">用于连接USB传感器/硬件终端</div>
+                <div class="perm-error-hint" id="perm-error-usb"></div>
+              </div>
+              <div class="toggle-switch" id="perm-toggle-usb" data-perm="usb"></div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">通知权限</div>
+                <div class="toggle-desc">用于发送用眼提醒通知</div>
+                <div class="perm-error-hint" id="perm-error-notification"></div>
+              </div>
+              <div class="toggle-switch" id="perm-toggle-notification" data-perm="notification"></div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">后台运行</div>
+                <div class="toggle-desc">浏览器限制：需要安装为PWA才能真正后台运行。当前标签页关闭后监测将停止。</div>
+              </div>
+              <div class="toggle-switch" style="opacity:0.5;cursor:not-allowed;" title="需要PWA"></div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">开机自启动</div>
+                <div class="toggle-desc">浏览器限制：需要安装为PWA才能实现开机自启动功能。</div>
+              </div>
+              <div class="toggle-switch" style="opacity:0.5;cursor:not-allowed;" title="需要PWA"></div>
+            </div>
+          </div>
+
+
+
+          <!-- 设备管理 -->
+          <div class="settings-card">
+            <div class="settings-title">&#x1F4E1; 设备管理</div>
+            <div class="settings-device-list" id="settings-device-list">
+
+
+            </div>
+
+
+            <div class="camera-pick-row" id="camera-pick-row" style="display:none;">
+              <div class="camera-pick-label">摄像头设备</div>
+              <select class="camera-pick-select" id="camera-device-select">
+                <option value="">自动选择（前置优先）</option>
+              </select>
+              <div class="camera-pick-hint">检测到多个摄像头时，可指定使用哪个</div>
+            </div>
+          </div>
+
+
+          <!-- 声音提醒 -->
+          <div class="settings-card">
+            <div class="settings-title">&#x1F514; 声音提醒</div>
+
+
+
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">20-20-20 休息提醒</div>
+                <div class="toggle-desc">连续用眼 20 分钟时，全屏引导看向远处 20 秒</div>
+              </div>
+              <div class="toggle-switch active" id="toggle-rest-reminder"></div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">启用声音提醒</div>
+                <div class="toggle-desc">异常持续几秒后播放提醒音</div>
+              </div>
+              <div class="toggle-switch active" id="setting-alert-sound" onclick="this.classList.toggle('active'); appState.alertSound=this.classList.contains('active'); dbPut('settings',{key:'alertSound',value:appState.alertSound})"></div>
+            </div>
+            <div class="form-group" style="margin-top:16px;">
+              <label class="form-label">持续异常后提醒 — 细分设置（秒）</label>
+              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;">
+                <div style="flex:1;min-width:120px;">
+                  <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">面部距离</div>
+                  <input type="range" class="form-slider" id="setting-alert-duration-distance" min="1" max="30" value="5" oninput="appState.alertDurationDistance=+this.value; document.getElementById('alert-duration-distance-val').textContent=this.value+'秒'; dbPut('settings',{key:'alertDurationDistance',value:+this.value})">
+                  <div class="slider-value" id="alert-duration-distance-val">5秒</div>
+                </div>
+                <div style="flex:1;min-width:120px;">
+                  <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">坐姿角度</div>
+                  <input type="range" class="form-slider" id="setting-alert-duration-posture" min="1" max="30" value="5" oninput="appState.alertDurationPosture=+this.value; document.getElementById('alert-duration-posture-val').textContent=this.value+'秒'; dbPut('settings',{key:'alertDurationPosture',value:+this.value})">
+                  <div class="slider-value" id="alert-duration-posture-val">5秒</div>
+                </div>
+                <div style="flex:1;min-width:120px;">
+                  <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">眨眼频率</div>
+                  <input type="range" class="form-slider" id="setting-alert-duration-blink" min="1" max="30" value="5" oninput="appState.alertDurationBlink=+this.value; document.getElementById('alert-duration-blink-val').textContent=this.value+'秒'; dbPut('settings',{key:'alertDurationBlink',value:+this.value})">
+                  <div class="slider-value" id="alert-duration-blink-val">5秒</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 主题设置 -->
+          <div class="settings-card">
+            <div class="settings-title">&#x1F3A8; 主题设置</div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <div class="toggle-label">暗色模式</div>
+                <div class="toggle-desc">切换深色/亮色主题，默认跟随系统</div>
+              </div>
+              <div class="toggle-switch active" id="setting-theme-toggle" onclick="toggleTheme()"></div>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:8px;padding:8px 12px;background:var(--bg3);border-radius:8px;line-height:1.5;">
+              &#x1F4A1; 当前为 <strong id="theme-status-text">深色模式</strong>。切换后图表颜色将在下次刷新页面时同步。
+            </div>
+          </div>
+
+
+
+          <!-- 存储与导出 -->
+          <div class="settings-card">
+            <div class="settings-title">&#x1F4BE; 数据存储</div>
+            <div class="storage-info-grid">
+              <div class="storage-info-item">
+                <div class="storage-info-value" id="storage-count-sessions">0</div>
+                <div class="storage-info-label">监测记录数</div>
+              </div>
+              <div class="storage-info-item">
+                <div class="storage-info-value" id="storage-count-settings">0</div>
+                <div class="storage-info-label">设置记录数</div>
+              </div>
+              <div class="storage-info-item">
+                <div class="storage-info-value" id="storage-count-calibration">0</div>
+                <div class="storage-info-label">校准记录数</div>
+              </div>
+            </div>
+            <div class="storage-persist-row">
+              <span>数据保护：</span>
+              <span id="storage-persist-status">浏览器自动管理</span>
+              <button class="storage-btn default" id="btn-persist-data" style="margin-left:8px;padding:4px 10px;font-size:12px;">申请长期保存</button>
+            </div>
+            <div class="storage-actions">
+              <button class="storage-btn primary" id="btn-export-data">&#x1F4E4; 导出数据</button>
+              <button class="storage-btn default" id="btn-export-csv">&#x1F4C4; 导出CSV</button>
+              <button class="storage-btn default" id="btn-import-data">&#x1F4E5; 导入数据</button>
+              <button class="storage-btn default" id="btn-pick-folder">&#x1F4C1; 选择导出文件夹</button>
+            </div>
+            <div class="path-display" id="export-folder-path">未选择文件夹（导出将使用浏览器默认下载）</div>
+            <div class="inline-confirm" id="clear-data-confirm">
+              <div style="font-weight:600;margin-bottom:8px;">&#x26A0; 选择清除范围</div>
+              <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:pointer;">
+                <input type="radio" name="clear-scope" value="sessions" checked style="accent-color:var(--danger);">
+                <span><strong>仅清除监测记录</strong>（推荐）— 只删除用眼监测数据，保留设置和校准数据</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer;">
+                <input type="radio" name="clear-scope" value="all" style="accent-color:var(--danger);">
+                <span><strong>清除所有数据</strong> — 删除监测记录、设置和校准数据</span>
+              </label>
+              <div style="background:rgba(200,135,77,0.08);border:1px solid rgba(200,135,77,0.25);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--ink);margin-bottom:10px;line-height:1.6;">
+                &#x1F4A1; <strong>换设备提醒：</strong>清除数据后换设备将丢失监测记录。如需保留，请先<a href="javascript:void(0)" id="link-export-before-clear" style="color:var(--primary);text-decoration:underline;">导出数据备份</a>，在新设备上导入即可恢复。
+              </div>
+              <div class="inline-confirm-actions">
+                <button class="ic-btn ic-cancel" id="btn-clear-cancel">取消</button>
+                <button class="ic-btn ic-confirm" id="btn-clear-confirm">确认清除</button>
+              </div>
+            </div>
+            <div class="storage-actions" style="margin-top:12px;">
+              <button class="storage-btn danger" id="btn-clear-all-data">&#x1F5D1; 清除所有数据</button>
+              <button class="storage-btn danger" id="btn-clear-browser-cache">&#x1F5D1; 清除浏览器缓存</button>
+            </div>
+            <input type="file" id="import-file-input" accept=".json" style="display:none;">
+          </div>
+
+
+
+          <div class="settings-actions">
+            <button class="settings-btn secondary" id="btn-settings-cancel" onclick="cancelSettings()">取消</button>
+            <button class="settings-btn primary" id="btn-settings-save" onclick="saveSettings()">保存设置</button>
+          </div>
+        </div>
+      </div>
+
+
+
+    </div>
+  </main>
+
+
+  <!-- 底部Tab导航（移动端） -->
+  <nav class="bottom-tab-bar" id="bottom-tab-bar">
+    <div class="tab-item active" data-tab="dashboard" onclick="switchTab('dashboard')">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>概览</span>
+    </div>
+    <div class="tab-item" data-tab="monitor" onclick="switchTab('monitor')">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+      <span>监测</span>
+    </div>
+    <div class="tab-item" data-tab="stats" onclick="switchTab('stats')">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10m-6 10V4M6 20v-6"/></svg>
+      <span>统计</span>
+    </div>
+    <div class="tab-item" data-tab="report" onclick="switchTab('report')">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+      <span>报告</span>
+    </div>
+    <div class="tab-item" data-tab="settings" onclick="switchTab('settings')">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>设置</span>
+    </div>
+  </nav>
+
+
+
+  <!-- 按依赖顺序加载，各模块共用全局作用域 -->
+  <script src="js/core.js"></script>
+  <script src="js/vision.js"></script>
+  <script src="js/free-mode.js"></script>
+  <script src="js/monitor.js"></script>
+  <script src="js/main.js"></script>
+
+
+
+  <!-- 休息引导遮罩 -->
+  <div class="rest-overlay" id="rest-overlay">
+    <div class="rest-card">
+      <div class="rest-title">该休息一下了</div>
+      <div class="rest-desc">看向 6 米外，让眼睛放松一会儿</div>
+      <div class="rest-count" id="rest-count">20</div>
+      <div class="rest-tip">20-20-20 法则：每用眼 20 分钟，看 20 英尺外约 20 秒</div>
+      <button class="rest-skip" id="btn-rest-skip">跳过本次</button>
+    </div>
+  </div>
+
+
+
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>用眼健康 - 自检</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 20px 60px;
+    background: #14181f;
+    color: #e6e2d8;
+    font: 14px/1.7 -apple-system, "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: #8a8578; font-size: 12px; margin-bottom: 20px; }
+  .item {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; margin-bottom: 8px;
+    background: #1b2028; border: 1px solid #2a3039; border-radius: 10px;
+  }
+  .badge {
+    flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; margin-top: 2px;
+    background: #2a3039; color: #8a8578;
+  }
+  .item.ok .badge { background: #1f4d3a; color: #6ee7b7; }
+  .item.fail .badge { background: #4d2a2a; color: #fca5a5; }
+  .name { font-weight: 600; }
+  .detail { color: #8a8578; font-size: 12px; word-break: break-all; }
+  .summary {
+    margin: 18px 0 0; padding: 14px 16px; border-radius: 12px;
+    background: #1b2028; border: 1px solid #2a3039; font-size: 13px;
+  }
+  .summary strong { color: #6ee7b7; }
+  .tip { margin-top: 16px; font-size: 12px; color: #8a8578; line-height: 1.8; }
+  button {
+    margin-top: 14px; padding: 9px 20px; border-radius: 10px; cursor: pointer;
+    border: 1px solid #2a3039; background: #232a34; color: #e6e2d8; font-size: 13px;
+  }
+  button:hover { background: #2a3039; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>用眼健康 运行自检</h1>
+  <div class="sub">检查页面元素、浏览器能力与本地资源是否完整，发现问题时先刷新主页面再试</div>
+  <div id="list"></div>
+  <div class="summary" id="summary">检查中...</div>
+  <div class="tip">
+    摄像头与通知权限只在你点击“开启监测”时才会申请，本页不会触发任何权限弹窗。<br>
+    若某项失败：先确认文件是否完整，再刷新主页面；仍失败可在浏览器开发者工具的控制台查看具体报错。
+  </div>
+  <button onclick="location.reload()">重新检查</button>
+</div>
+<script>
+(function () {
+  var list = document.getElementById('list');
+  var results = [];
+
+
+
+  function add(name, ok, detail) {
+    results.push(ok);
+    var div = document.createElement('div');
+    div.className = 'item ' + (ok ? 'ok' : 'fail');
+    div.innerHTML = '<div class="badge">' + (ok ? '✓' : '!') + '</div>' +
+      '<div><div class="name"></div><div class="detail"></div></div>';
+    div.querySelector('.name').textContent = name;
+    div.querySelector('.detail').textContent = detail || '';
+    list.appendChild(div);
+  }
+
+
+  // 读 index.html 核对关键元素
+  function checkMarkup() {
+    return fetch('../index.html', { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      })
+      .then(function (html) {
+        var ids = [
+          'btn-accept-privacy', 'agree-terms', 'agree-face',
+          'btn-start-monitor', 'monitor-video', 'monitor-tip-row',
+          'cal-notice', 'daily-goal-card', 'rest-overlay',
+          'btn-export-data', 'btn-export-csv', 'camera-pick-row', 'header-refresh-btn'
+        ];
+        var missing = ids.filter(function (id) { return html.indexOf('id="' + id + '"') < 0; });
+        add('主页面结构', missing.length === 0,
+          missing.length ? '缺少元素: ' + missing.join(', ') : '协议、监测、校准、目标、导出等元素齐全');
+        add('脚本文件', html.indexOf('js/core.js') >= 0 && html.indexOf('js/monitor.js') >= 0,
+          '五个脚本按层引入');
+      })
+      .catch(function (e) {
+        add('主页面结构', false, '读取 index.html 失败（' + e.message + '）。自检页建议通过启动脚本或网站地址访问，不要用文件方式双击打开');
+      });
+  }
+
+
+
+  // 资源可访问性
+  function checkResources() {
+    var files = [
+      'style.css', 'js/core.js', 'js/vision.js', 'js/commerce.js', 'js/monitor.js', 'js/main.js',
+      'libs/echarts.min.js', 'libs/mediapipe/vision_bundle.js', 'face_landmarker.task'
+    ];
+    return Promise.all(files.map(function (f) {
+      return fetch('../' + f, { method: 'HEAD', cache: 'no-store' })
+        .then(function (r) { return { f: f, ok: r.ok, size: r.headers.get('content-length') }; })
+        .catch(function () { return { f: f, ok: false }; });
+    })).then(function (arr) {
+      var bad = arr.filter(function (x) { return !x.ok; });
+      add('本地资源', bad.length === 0,
+        bad.length ? '无法访问: ' + bad.map(function (x) { return x.f; }).join(', ') : arr.length + ' 个核心文件均可访问');
+    });
+  }
+
+
+
+  // 浏览器能力
+  function checkCapabilities() {
+    add('摄像头接口', !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), 'getUserMedia');
+    add('通知接口', typeof Notification !== 'undefined', 'Notification');
+    add('本地数据库', typeof indexedDB !== 'undefined', 'IndexedDB');
+    add('长期保存申请', !!(navigator.storage && navigator.storage.persist), 'navigator.storage.persist');
+    add('屏幕常亮', !!(navigator.wakeLock && navigator.wakeLock.request), 'Screen Wake Lock（不支持时监测期间屏幕可能自动熄灭）');
+    var ua = navigator.userAgent;
+    var env = /Mobile|Android|iPhone|iPad/i.test(ua) ? '移动端浏览器' : '桌面浏览器';
+    add('运行环境', true, env + '，页面协议 ' + location.protocol);
+    if (location.protocol === 'file:') {
+      add('访问方式提示', true, '当前是文件方式打开，模型走离线数据包，加载会慢一些；用启动脚本或网站地址访问更快');
+    }
+  }
+
+
+  // 数据库可打开
+  function checkDB() {
+    return new Promise(function (resolve) {
+      var req;
+      try { req = indexedDB.open('EyeHealthTerminal'); } catch (e) { add('数据库读写', false, e.message); resolve(); return; }
+      req.onsuccess = function () {
+        var db = req.result;
+        var names = Array.prototype.slice.call(db.objectStoreNames);
+        add('数据库读写', true, names.length ? '已就绪，表: ' + names.join(', ') : '已就绪');
+        db.close();
+        resolve();
+      };
+      req.onerror = function () { add('数据库读写', false, '打开 IndexedDB 失败'); resolve(); };
+    });
+  }
+
+
+  // 长期保存状态
+  function checkPersist() {
+    if (!navigator.storage || !navigator.storage.persisted) return Promise.resolve();
+    // 长期保存属于可选增强，未开启不算失败，只提示
+    return navigator.storage.persisted().then(function (p) {
+      var div = document.createElement('div');
+      div.className = 'item ' + (p ? 'ok' : '');
+      div.innerHTML = '<div class="badge">' + (p ? '✓' : 'i') + '</div>' +
+        '<div><div class="name"></div><div class="detail"></div></div>';
+      div.querySelector('.name').textContent = '数据长期保存';
+      div.querySelector('.detail').textContent = p ? '已开启，浏览器不会随意清理' : '未开启，可在主页面设置里点“申请长期保存”，不影响正常使用';
+      list.appendChild(div);
+    }).catch(function () {});
+  }
+
+
+
+  Promise.resolve()
+    .then(checkCapabilities)
+    .then(checkMarkup)
+    .then(checkResources)
+    .then(checkDB)
+    .then(checkPersist)
+    .then(function () {
+      var okCount = results.filter(Boolean).length;
+      var total = results.length;
+      var el = document.getElementById('summary');
+      el.innerHTML = '共检查 ' + total + ' 项，通过 <strong>' + okCount + '</strong> 项' +
+        (okCount === total ? '，环境正常。' : '，失败项见上方说明。');
+    });
+})();
+</script>
+</body>
+</html>
