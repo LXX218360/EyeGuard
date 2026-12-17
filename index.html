@@ -280,7 +280,7 @@
     </div>
     <div style="padding:8px 12px;margin:0 12px 8px;background:rgba(0,180,120,0.08);border-radius:8px;border:1px solid rgba(0,180,120,0.15);cursor:pointer;" onclick="showPrivacyModal()" title="点击查看隐私保护详情">
       <div style="font-size:0.68rem;color:rgba(0,180,120,0.85);display:flex;align-items:center;gap:4px;">
-        &#x1F512; 您的监测数据仅存储在本设备，任何人都无法查看
+        监测数据只存在本机，点这里看隐私说明
       </div>
     </div>
       <button class="mobile-nav-close" id="mobile-nav-close">&#x2715; 关闭</button>
@@ -310,125 +310,97 @@
     .agree-line input { margin-top: 2px; flex-shrink: 0; accent-color: var(--accent); }
     .btn-agree { width: 100%; padding: 12px; background: linear-gradient(135deg,#00d4aa,#0099ff); color: #fff; border: none; border-radius: 8px; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: opacity 0.2s; }
     .btn-agree:disabled { background: #4a4a4a; color: #9a9a9a; cursor: not-allowed; }
+    @media (max-width: 768px) { #privacy-modal .modal-content { padding: 0 !important; max-height: 90vh !important; } }
   </style>
   <div class="modal-overlay" id="privacy-modal" style="display:none;z-index:10000;">
     <div class="modal-content" style="max-width:560px;padding:0;overflow:hidden;max-height:88vh;display:flex;flex-direction:column;">
-      <div style="background:linear-gradient(135deg,#0a1628,#162040);padding:22px 20px;text-align:center;flex-shrink:0;">
-        <div style="font-size:2rem;margin-bottom:6px;">&#x1F6E1;</div>
-        <h2 style="font-size:1.2rem;color:#fff;margin:0 0 6px;">用户协议、隐私政策与使用须知</h2>
-        <p style="color:var(--muted);font-size:0.78rem;margin:0;">版本 V1.0　生效日期：2026年10月31日</p>
+      <div style="background:linear-gradient(135deg,#0a1628,#162040);padding:20px 20px 16px;text-align:center;flex-shrink:0;">
+        <h2 style="font-size:1.15rem;color:#fff;margin:0 0 6px;">用户协议、隐私政策与使用须知</h2>
+        <p style="color:var(--muted);font-size:0.75rem;margin:0;">版本 V1.1 · 2026年12月17日更新</p>
       </div>
-      <div style="padding:18px 20px;overflow-y:auto;flex:1;">
+      <div class="doc-body" style="padding:16px 20px;overflow-y:auto;flex:1;min-height:0;-webkit-overflow-scrolling:touch;">
+        <p>开始用之前，有几句话想先说清楚：这是一个跑在你自己设备上的用眼习惯监测工具，不是医疗器械，也不会给你下诊断。摄像头画面只在内存里处理，不录下来、不保存、不上传；监测记录和设置也都留在这台设备上。软件不收费、不接广告和统计，断网一样能用。</p>
 
-
-
-        <!-- 快速概览 -->
-        <div style="padding:12px;background:var(--bg2);border-radius:8px;border-left:3px solid var(--accent);">
-          <div style="font-weight:700;margin-bottom:8px;color:var(--accent);font-size:0.86rem;">&#x1F4CB; 五句话说明白</div>
-          <div style="color:var(--muted);font-size:0.78rem;line-height:1.9;">
-            1. 本系统是一款<strong>在本机运行的用眼行为监测工具</strong>，不是医疗器械，也不提供诊断结论。<br>
-            2. 摄像头画面<strong>逐帧处理、用完即丢</strong>，不录制、不截图、不上传。<br>
-            3. 监测记录、校准参数、个人设置<strong>全部保存在本机</strong>。<br>
-            4. <strong>功能完整、无需联网</strong>，全部计算在本机完成。<br>
-            5. 没有接入任何第三方统计、广告或推送服务，人脸信息不会提供给任何第三方。
-          </div>
-        </div>
-
-
-        <!-- 用户协议 -->
         <div class="doc-h">一、用户协议</div>
-        <div class="doc-body">
-          <p><strong>1.1 服务内容</strong><br>本系统（以下简称“本应用”）通过设备摄像头采集面部关键点，计算用眼距离、头部姿态、眨眼频率与连续用眼时长，在超过您设定的阈值时给出提醒，并生成用眼行为统计。所有计算在本机完成。</p>
-          <p><strong>1.2 使用资格与未成年人</strong><br>您应具备完全民事行为能力。未满十八周岁的用户应在监护人陪同下阅读本协议并使用；<strong>不满十四周岁的儿童，须由父母或其他监护人同意并指导使用</strong>，监护人可随时要求停止处理并删除相关数据。</p>
-          <p><strong>1.3 知识产权</strong><br>本应用的界面设计、交互逻辑、算法实现与源代码受《中华人民共和国著作权法》保护。未经权利人书面许可，不得复制、修改、反编译、反向工程、分发或用于商业用途。本应用使用的开源组件遵循其各自许可证（见 3.5）。</p>
-          <p><strong>1.4 使用说明</strong><br>本系统当前版本功能完整，不限制使用次数与时长，不强制绑定账号或手机号。</p>
-          <p><strong>1.5 用户行为规范</strong><br>您不得：（a）对本应用进行反向工程、反编译或试图获取源代码；（b）绕过、篡改或以其他方式破坏本应用的授权校验机制；（c）将本应用用于任何违反法律法规的用途；（d）在未经他人同意的情况下，用本应用拍摄或监测他人面部。</p>
-          <p><strong>1.6 免责声明与责任限制</strong><br>本应用提供的数值、评分与提醒均基于图像估算，<strong>仅供用眼习惯管理参考，不构成医学诊断、治疗方案或健康建议</strong>。眼部不适、视力下降等问题请及时就医。因设备差异、光线条件、遮挡、算法误差造成的数值偏差，以及因您忽视提醒而产生的后果，本应用不承担责任。因不可抗力、浏览器或操作系统限制导致的服务中断，本应用不承担赔偿责任。</p>
-          <p><strong>1.7 协议变更与终止</strong><br>协议内容变更时会在应用内公告，并在本页面更新版本号与生效日期。若您不同意变更内容，可停止使用并清除本地数据；继续使用视为接受变更后的协议。</p>
-        </div>
+        <p><strong>1. 服务内容</strong><br>本软件通过设备摄像头采集面部关键点，算出用眼距离、头部姿势、眨眼频率和连续用眼时长，在你超过设定阈值时给出提醒，并生成用眼行为统计。所有计算都在本机完成。</p>
+        <p><strong>2. 使用资格与未成年人</strong><br>你需要具备完全民事行为能力。未满十八周岁的，请在监护人陪同下阅读本协议并使用；不满十四周岁的儿童，须由父母或其他监护人同意并指导使用，监护人可随时要求停止处理并删除相关数据。</p>
+        <p><strong>3. 知识产权</strong><br>本软件的界面设计、交互逻辑、算法实现和源代码受《中华人民共和国著作权法》保护。未经权利人书面许可，不得复制、修改、反编译、反向工程、分发或用于商业用途。软件用到的开源组件遵循它们各自的许可证（见下文“第三方组件与许可”）。</p>
+        <p><strong>4. 关于收费</strong><br>当前版本功能完整，不限制使用次数和时长，不需要注册账号，也不需要绑定手机号。</p>
+        <p><strong>5. 用户行为规范</strong><br>使用本软件时，请不要：反向工程、反编译，或者试图获取源代码；绕过、篡改本软件的授权校验机制；把软件用于违反法律法规的用途；在未经他人同意的情况下，用它拍摄或监测他人的面部。</p>
+        <p><strong>6. 免责声明与责任限制</strong><br>本软件给出的数值、评分和提醒都基于图像估算，仅供用眼习惯管理参考，不构成医学诊断、治疗方案或健康建议。眼部不适、视力下降请及时就医。因设备差异、光线条件、遮挡或算法误差造成的数值偏差，以及因忽视提醒而产生的后果，本软件不承担责任。因不可抗力、浏览器或操作系统限制导致服务中断的，也不承担赔偿责任。</p>
+        <p><strong>7. 协议变更与终止</strong><br>协议内容变更时，会在软件内公告，并在本页更新版本号和日期。不同意变更内容的，可以停止使用并清除本地数据；继续使用视为接受变更后的协议。</p>
 
-
-
-        <!-- 隐私政策 -->
         <div class="doc-h">二、隐私政策</div>
-        <div class="doc-body">
-          <p><strong>2.1 处理者与联系方式</strong><br>个人信息处理者：本应用开发者（个人开发者）。联系方式见文末“联系我们”。本系统为单机软件，不设服务器。</p>
+        <p><strong>1. 处理者与联系方式</strong><br>个人信息处理者为本软件的开发者（个人开发者），联系方式见文末。本软件是单机软件，没有服务器。</p>
 
-
-
-          <div style="padding:10px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.28);border-radius:8px;margin:10px 0;">
-            <p style="margin:0;"><strong>2.2 关于人脸信息的单独告知</strong><br>人脸信息属于《个人信息保护法》规定的<strong>敏感个人信息</strong>。本应用处理人脸信息的范围、方式和边界如下：</p>
-            <ul class="doc-list" style="margin-bottom:0;">
-              <li><strong>处理内容</strong>：摄像头画面中的 468 个人脸关键点坐标，以及由此推算的眼部开合度、头部俯仰与偏转角度、面部像素宽度。</li>
-              <li><strong>处理目的</strong>：仅用于计算用眼距离、坐姿角度与眨眼频率，触发您设定的提醒。</li>
-              <li><strong>处理方式</strong>：在您的浏览器内存中逐帧计算，原始画面与关键点坐标<strong>不写入磁盘、不进入数据库、不发送到网络</strong>，处理完成后随帧丢弃。</li>
-              <li><strong>存储期限</strong>：人脸信息本身不存储，处理后即时删除；仅保留由它计算出的数值结果（如“距离 48cm”），保存在本机数据库，直到您主动删除。</li>
-              <li><strong>单独同意</strong>：本页面下方的第二个勾选项即为对人脸信息处理的单独同意。您可以拒绝或随时撤回，撤回后监测功能将停止，其他功能不受影响。</li>
-              <li><strong>不强制</strong>：本应用不使用人脸识别进行身份认证，也不要求您提供人脸信息才能使用其他功能。</li>
-            </ul>
-          </div>
-
-
-          <p><strong>2.3 处理的信息清单</strong></p>
-          <div style="padding:8px 12px;background:var(--bg2);border-radius:6px;margin:6px 0 12px;">
-            <table style="width:100%;border-collapse:collapse;font-size:0.76rem;">
-              <tr style="border-bottom:1px solid var(--rule);"><td style="padding:6px 4px;font-weight:600;color:var(--ink);width:32%;vertical-align:top;">人脸关键点</td><td style="padding:6px 4px;">摄像头画面中的人脸特征点与角度数值；<strong>仅内存处理，不存储、不上传</strong></td></tr>
-              <tr style="border-bottom:1px solid var(--rule);"><td style="padding:6px 4px;font-weight:600;color:var(--ink);vertical-align:top;">监测记录</td><td style="padding:6px 4px;">距离、眨眼频率、坐姿评分、连续用眼时长与异常记录；仅保存在本机</td></tr>
-              <tr style="border-bottom:1px solid var(--rule);"><td style="padding:6px 4px;font-weight:600;color:var(--ink);vertical-align:top;">个人设置</td><td style="padding:6px 4px;">昵称、角色、头像色、阈值、校准数据；仅保存在本机</td></tr>
-                                        </table>
-          </div>
-
-
-
-          <p><strong>2.4 处理目的与法律依据</strong><br>（a）实现用眼监测与提醒：基于您的同意（《个人信息保护法》第十三条第一项），其中人脸信息按第二十九条取得单独同意。<br>（b）本应用<strong>不进行用户画像、不用于广告投放、不用于训练任何模型</strong>。</p>
-
-
-          <p><strong>2.5 存储位置与保存期限</strong><br>（a）监测记录与个人设置保存在您当前使用的设备上，直到您在“设置”中清除或卸载本系统。<br>（b）人脸画面与关键点<strong>不存储</strong>，不存在保存期限问题。</p>
-
-
-          <p><strong>2.6 委托处理、共享与对外提供</strong><br>本应用不接入第三方统计、广告、推送或崩溃采集 SDK，不向任何第三方出售、共享、转让您的个人信息与人脸信息。仅在以下情形对外提供：（a）取得您的单独同意；（b）法律法规规定或司法机关、行政机关依法要求；（c）为维护您或他人的生命健康与财产安全所必需。本应用使用的人脸关键点模型为本地开源组件，运行过程不联网、不回传数据。</p>
-
-
-
-          <p><strong>2.7 安全措施</strong><br>（a）监测数据全程留在本机，不经网络传输，从链路上消除泄露风险。<br>（b）本系统不采集设备指纹，不生成可用于追踪用户的标识。</p>
-
-
-          <p><strong>2.8 您的权利</strong><br>（a）<strong>查阅与复制</strong>：在“设置—数据管理”中导出全部监测记录（JSON/CSV）。<br>（b）<strong>更正</strong>：随时修改昵称、头像与各项阈值。<br>（c）<strong>删除</strong>：在“设置—数据管理”中清除监测记录，或清除浏览器站点数据，即可删除全部本地信息。<br>（d）<strong>撤回同意</strong>：在“设置—权限管理”中关闭摄像头，或在浏览器地址栏的权限图标中撤销授权；撤回后监测停止，其余功能仍可使用。<br>（e）<strong>投诉举报</strong>：可向开发者反馈，也可向网信、市场监管等主管部门投诉。</p>
-
-
-          <p><strong>2.9 未成年人信息</strong><br>本应用不会主动识别用户年龄，也不面向儿童做专门营销。不满十四周岁的儿童使用时，须由监护人阅读本政策并同意；监护人发现儿童在未同意的情况下使用了本应用，可联系开发者删除相关数据（本系统不设服务器，不保存任何服务器数据）。</p>
-
-
-          <p><strong>2.10 政策更新</strong><br>本政策更新时会在本页面更新版本号与生效日期，重大变更会以弹窗形式再次征得您的同意。您可在本页面随时回看完整文本。</p>
+        <div style="padding:10px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.28);border-radius:8px;margin:10px 0;">
+          <p style="margin:0;"><strong>2. 关于人脸信息的单独告知</strong><br>人脸信息属于《个人信息保护法》规定的敏感个人信息，这里单独向你说明：</p>
+          <ul class="doc-list" style="margin-bottom:0;">
+            <li><strong>处理内容</strong>：摄像头画面中的 468 个人脸关键点坐标，以及由此推算出的眼部开合度、头部俯仰和偏转角度、面部像素宽度。</li>
+            <li><strong>处理目的</strong>：只用于计算用眼距离、坐姿角度和眨眼频率，触发你设定的提醒。</li>
+            <li><strong>处理方式</strong>：在你的浏览器内存中逐帧计算。原始画面和关键点坐标不写入磁盘、不进入数据库、不发送到网络，这一帧处理完就丢掉了。</li>
+            <li><strong>存储期限</strong>：人脸信息本身不存储，处理后即时删除；只保留由它算出来的数值结果（比如“距离 48cm”），存在本机数据库里，直到你主动删除。</li>
+            <li><strong>单独同意</strong>：下方第二个勾选项，就是对处理人脸信息的单独同意。你可以拒绝，也可以随时撤回；撤回后监测功能停止，其他功能不受影响。</li>
+            <li><strong>是否强制</strong>：本软件不用人脸做身份认证，也不会因为你不同意提供人脸信息，就限制你使用其他功能。</li>
+          </ul>
         </div>
 
+        <p><strong>3. 处理的信息清单</strong><br>本软件会接触到的信息只有三类：</p>
+        <ul class="doc-list">
+          <li><strong>人脸关键点</strong>：摄像头画面中的面部特征点及角度数值，仅在内存中处理，不存储、不上传。</li>
+          <li><strong>监测记录</strong>：用眼距离、眨眼频率、坐姿评分、连续用眼时长和异常记录，仅保存在本机。</li>
+          <li><strong>个人设置</strong>：昵称、角色、头像色、阈值和校准数据，仅保存在本机。</li>
+        </ul>
 
-        <!-- 使用须知 -->
+        <p><strong>4. 处理目的与法律依据</strong><br>处理你的信息，是为了实现用眼监测与提醒：基于你的同意（《个人信息保护法》第十三条第一项），其中人脸信息依照第二十九条取得单独同意。本软件不进行用户画像，不用于广告投放，也不用于训练任何模型。</p>
+        <p><strong>5. 存储位置与保存期限</strong><br>监测记录与个人设置保存在你当前使用的设备上，直到你在“设置”中清除或卸载本软件。人脸画面与关键点不存储，不涉及保存期限。</p>
+        <p><strong>6. 委托处理、共享与对外提供</strong><br>本软件没有接入第三方统计、广告、推送或崩溃采集 SDK，不会向任何第三方出售、共享或转让你的个人信息和人脸信息。仅有以下情形会对外提供：取得你的单独同意；法律法规规定，或司法机关、行政机关依法要求；为维护你或他人的生命健康和财产安全所必需。软件使用的人脸关键点模型是本地开源组件，运行时不联网，不回传数据。</p>
+        <p><strong>7. 安全措施</strong><br>监测数据始终留在本机，不经网络传输。本软件不采集设备指纹，也不生成可用于追踪用户的标识。</p>
+        <p><strong>8. 你的权利</strong><br>你可以随时行使以下权利：</p>
+        <ul class="doc-list">
+          <li><strong>查阅与复制</strong>：在“设置—数据管理”中可导出全部监测记录（JSON / CSV）。</li>
+          <li><strong>更正</strong>：可以随时修改昵称、头像和各项阈值。</li>
+          <li><strong>删除</strong>：在“设置—数据管理”中清除监测记录，或清除浏览器站点数据，即可删除全部本地信息。</li>
+          <li><strong>撤回同意</strong>：在“设置—权限管理”中关闭摄像头，或在浏览器地址栏的权限图标中撤销授权；撤回后监测停止，其余功能仍可使用。</li>
+          <li><strong>投诉举报</strong>：可以向开发者反馈，也可以向网信、市场监管等主管部门投诉。</li>
+        </ul>
+        <p><strong>9. 未成年人信息</strong><br>本软件不会主动识别用户年龄，也不面向儿童做推广。不满十四周岁的儿童使用时，须由监护人阅读本政策并同意。监护人如果发现孩子在未同意的情况下使用了本软件，可以联系开发者删除相关数据（本软件没有服务器，也不保存任何服务器端数据）。</p>
+        <p><strong>10. 政策更新</strong><br>本政策更新时，会在本页更新版本号与日期；有重大变更时，会再次弹窗征得你的同意。你随时可以在本页回看完整内容。</p>
+
         <div class="doc-h">三、使用须知</div>
-        <div class="doc-body">
-          <p><strong>3.1 非医疗器械声明</strong><br>本应用<strong>不属于医疗器械</strong>，未取得医疗器械注册证，不具备疾病诊断、治疗、监护功能。页面中的“健康报告”“科学监测”等表述指用眼行为的统计与分析，<strong>不构成医学结论</strong>。</p>
-          <p><strong>3.2 适用与慎用情形</strong><br>适用于日常办公、学习、网课等场景的用眼习惯管理。以下情形请遵医嘱使用，或暂不使用：眼部手术后恢复期、急性眼部炎症、医生要求限制用眼者；对摄像头补光或屏幕亮度敏感者。</p>
-          <p><strong>3.3 正确使用方法</strong><br>（a）摄像头正对使用者，画面中只出现一人，面部完整可见；<br>（b）建议距离屏幕 50–70cm，环境光均匀，避免逆光与强侧光；<br>（c）首次使用请完成“距离校准、坐姿校准、EAR 校准”，更换设备或调整摄像头位置后需重新校准；<br>（d）长时间使用时保持设备供电与页面在前台，浏览器切到后台会暂停画面采集。</p>
-          <p><strong>3.4 已知局限</strong><br>（a）距离基于单目摄像头与面部像素宽度估算，受镜头视角、分辨率、美颜或虚拟背景影响，存在约 ±10% 误差；<br>（b）光线过暗、佩戴口罩、刘海遮挡、侧脸或低头幅度过大时，关键点可能丢失，界面会显示“未检测到面部”；<br>（c）戴眼镜可能影响眨眼识别，建议使用“EAR 校准”补偿；<br>（d）多人在画面中时只跟踪置信度最高的一张脸；<br>（e）浏览器标签页处于后台时，浏览器会限制视频帧率，统计可能不连续。</p>
-          <p><strong>3.5 第三方组件与许可</strong><br>本应用使用以下开源组件，均随安装包本地加载，不发起网络请求：<br>（a）MediaPipe Tasks Vision（Google，Apache License 2.0）——人脸关键点检测；<br>（b）ECharts（Apache Software Foundation，Apache License 2.0）——统计图表渲染；<br>（c）Face Landmarker 模型文件（Google，Apache License 2.0）。<br>上述组件的著作权归其各自权利人所有，本应用仅在其许可证范围内使用。</p>
-          <p><strong>3.6 运行环境</strong><br>推荐 Chrome / Edge 90 及以上版本，需具备可用摄像头。直接双击 index.html 即可使用全部功能（浏览器对文件页面限制较多，软件会自动改用随包的离线数据包加载模型）；也可通过随包的启动脚本（http://localhost）或任何 HTTPS 地址访问。本应用支持离线运行，断网不影响监测与统计。</p>
-        </div>
+        <p><strong>1. 不是医疗器械</strong><br>本软件不属于医疗器械，没有医疗器械注册证，不具备疾病诊断、治疗或监护功能。页面中的“健康报告”“科学监测”等说法，指的都是用眼行为的统计与分析，不构成医学结论。</p>
+        <p><strong>2. 哪些情况要慎用</strong><br>适用于日常办公、学习、网课等场景的用眼习惯管理。以下情况请遵医嘱使用或暂不使用：眼部手术后恢复期、急性眼部炎症、医生要求限制用眼；对摄像头补光或屏幕亮度敏感。</p>
+        <p><strong>3. 正确使用方法</strong></p>
+        <ul class="doc-list">
+          <li>摄像头正对使用者，画面中只出现一人，面部完整可见；</li>
+          <li>建议距离屏幕 50–70cm，环境光均匀，避免逆光和强侧光；</li>
+          <li>首次使用请先完成“距离校准、坐姿校准、EAR 校准”；更换设备或调整摄像头位置后需要重新校准；</li>
+          <li>长时间使用请保持设备供电、页面在前台；浏览器切到后台会暂停画面采集。</li>
+        </ul>
+        <p><strong>4. 已知局限</strong></p>
+        <ul class="doc-list">
+          <li>距离基于单目摄像头和面部像素宽度估算，受镜头视角、分辨率、美颜或虚拟背景影响，误差约 ±10%；</li>
+          <li>光线过暗、佩戴口罩、刘海遮挡、侧脸或低头幅度过大时，关键点可能丢失，界面会提示“未检测到面部”；</li>
+          <li>戴眼镜可能影响眨眼识别，建议用“EAR 校准”补偿；</li>
+          <li>画面中有多人时，只跟踪置信度最高的那一张脸；</li>
+          <li>标签页在后台时，浏览器会限制视频帧率，统计可能不连续。</li>
+        </ul>
+        <p><strong>5. 第三方组件与许可</strong><br>本软件使用以下开源组件，均随程序在本地加载，不发起网络请求：</p>
+        <ul class="doc-list">
+          <li>MediaPipe Tasks Vision（Google，Apache License 2.0）—— 人脸关键点检测；</li>
+          <li>ECharts（Apache Software Foundation，Apache License 2.0）—— 统计图表渲染；</li>
+          <li>Face Landmarker 模型文件（Google，Apache License 2.0）。</li>
+        </ul>
+        <p>上述组件的著作权归各自权利人所有，本软件仅在许可证允许的范围内使用。</p>
+        <p><strong>6. 运行环境</strong><br>推荐 Chrome / Edge 90 及以上版本，需要可用的摄像头。直接双击 index.html 即可使用全部功能（浏览器对本地文件限制较多，软件会自动改用随包的离线模型）；也可以通过随包的启动脚本（http://localhost）或任意 HTTPS 地址访问。本软件支持离线运行，断网不影响监测和统计。</p>
 
-
-
-        <!-- 联系我们 -->
         <div style="padding:12px;background:var(--bg2);border-radius:8px;margin-top:14px;">
-          <div style="font-weight:600;margin-bottom:6px;color:var(--accent);font-size:0.84rem;">&#x1F4EC; 联系我们</div>
-          <div style="color:var(--muted);font-size:0.78rem;line-height:1.8;">
-            开发者：EyeGuard 团队<br>
-            联系方式：可通过您获得本软件时附带的说明或渠道与我们联系。<br>
-            说明：本软件为单机软件，全部数据保存在您的本机，无需也不收集您的任何联系信息。适用中华人民共和国法律。
-          </div>
+          <p style="margin:0;font-weight:600;color:var(--ink);">有问题可以这样找我们</p>
+          <p style="margin:4px 0 0;">开发者：EyeGuard 团队<br>联系方式：在你获取本软件的说明或渠道中留言即可。<br>本软件是单机软件，数据都在你自己的设备上，我们不需要、也不会收集你的联系方式。本说明适用中华人民共和国法律。</p>
         </div>
       </div>
 
-
-      <div style="padding:14px 20px;flex-shrink:0;border-top:1px solid var(--rule);background:var(--bg-card);">
+      <div style="padding:12px 20px;flex-shrink:0;border-top:1px solid var(--rule);background:var(--bg-card);">
         <label class="agree-line">
           <input type="checkbox" id="agree-terms" onchange="syncAgreeButton()">
           <span>我已阅读并同意上述《用户协议》与《隐私政策》</span>
